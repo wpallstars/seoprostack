@@ -88,14 +88,17 @@ Owner's decisions for single presets:
   chatbots. Insights stays in because AI Engine Pro checks usage limits only
   while it is on. All of it stays `manual`: the chatbot shows only on sites
   where someone applies the preset, after adding the key.
-- WPVulnerability emails daily and hides server software that managed hosts
-  update (#840): Apache, nginx, MariaDB, MySQL, ImageMagick, curl, Memcached,
-  Redis and SQLite. Weekly emails could report a new finding up to a week
-  late (its API answers are cached, 12 hours by default, and WP-Cron can run
-  late, so no email time is guaranteed), and it emails on every finding, so
-  daily emails were noise without hiding what the owner cannot fix. Single sites
-  only: WPVulnerability keeps network settings in site options, which presets
-  do not write; the notes give the WP-CLI commands instead.
+- WPVulnerability's Email channel is off (#1772): automatic updates, the
+  host and MainWP install the fixes, so emails to every hosted site's owner
+  asked for nothing anyone does by hand. Findings stay in Site Health and
+  Known vulnerabilities (Security tab). Notification Frequency stays daily
+  (#840) and is never Never, which would also stop Slack, Teams, Discord and
+  Telegram: WPVulnerability has one schedule for every channel, and a run
+  with no channel on sends nothing. It also hides server
+  software that managed hosts update (#840): Apache, nginx, MariaDB, MySQL,
+  ImageMagick, curl, Memcached, Redis and SQLite. Single sites only:
+  WPVulnerability keeps network settings in site options, which presets do
+  not write; the notes give the WP-CLI commands instead.
 
 ## Starter data
 
