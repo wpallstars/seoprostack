@@ -151,6 +151,10 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 = 1.3.231 =
 * Changed: WPVulnerability preset turns its emails off.
-* Developers: starter core files synced.
 
 Older: `changelog.txt`.
+
+== Upgrade Notice ==
+
+= 1.3.231 =
+Keep recommended settings turns WPVulnerability emails off; turn Email back on to keep them.
