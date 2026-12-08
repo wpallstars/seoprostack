@@ -2860,6 +2860,10 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ## Changelog
 
+### Unreleased
+
+- Developers: core files synced with WP Plugin Starter commit f8f5393 (#1775): `.github/workflows/ci.yml` and `release.yml` set up Node with `actions/setup-node` 7.2.0 (pinned by commit).
+
 ### 1.3.231
 
 - Changed (WPVulnerability preset, #1772): no vulnerability email (Email under Notification Channels off). Automatic updates, the host or MainWP install the fixes, so the emails asked every hosted site's owner for nothing; findings stay in Site Health and Known vulnerabilities. Notification Frequency stays Daily, so Slack, Teams, Discord and Telegram notifications keep coming. Keep recommended settings passes it on, except where Email was changed by hand.
