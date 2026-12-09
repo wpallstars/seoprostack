@@ -2,6 +2,9 @@
 
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
+= Unreleased =
+* Developers: core files synced with WP Plugin Starter commit f8f5393 (GitHub issue #1775): .github/workflows/ci.yml and release.yml set up Node with actions/setup-node 7.2.0 (pinned by commit).
+
 = 1.3.231 =
 * Changed (WPVulnerability preset; GitHub issue #1772): the preset turns WPVulnerability's Email notification channel off (wpvulnerability-config notify.email "n"). Automatic updates, the host or a site manager such as MainWP install the fixes, so the emails reached every hosted site's owner about work nobody does by hand. WPVulnerability keeps checking, and its findings stay in Site Health and Known vulnerabilities (Security tab). Notification Frequency stays Daily (#840) rather than Never, which in WPVulnerability 5.1.6 clears the one schedule every channel shares: Slack, Teams, Discord and Telegram notifications keep coming, and a run with no channel on sends nothing. Sites with Keep recommended settings on get the change, except where Email was changed by hand; on a site nobody updates automatically, untick Email in the Apply preset dialog or switch it back on in WPVulnerability's settings. Server software stays hidden as before.
 * Developers: core files synced with WP Plugin Starter commit 7d210b8 (GitHub issue #1759): CONTRIBUTING.md and DEVELOPMENT.md say to fill in .github/pull_request_template.md (its headings, each checklist item done or n/a with the reason for any n/a), and how a dependency or workflow-only pull request answers its test section.
