@@ -1,7 +1,7 @@
 {
   "schema": "aidevops.repo-metrics.v1",
   "schema_version": 1,
-  "generated_at": "2026-12-07T15:09:47Z",
+  "generated_at": "2026-12-09T02:27:36Z",
   "tool": {
     "name": "aidevops repo-metrics",
     "version": "1.0.0"
@@ -12,9 +12,9 @@
   },
   "summary": {
     "source_files": 1053,
-    "code": 170039,
+    "code": 170041,
     "comments": 57907,
-    "blanks": 14948,
+    "blanks": 14950,
     "languages": 10,
     "dependencies": 14
   },
@@ -67,9 +67,9 @@
     {
       "name": "Markdown",
       "files": 24,
-      "code": 6939,
+      "code": 6941,
       "comments": 0,
-      "blanks": 1688,
+      "blanks": 1690,
       "percentage": 4.08,
       "color": "#083fa1"
     },
