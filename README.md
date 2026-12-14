@@ -2862,6 +2862,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ### Unreleased
 
+- Developers: core files synced with WP Plugin Starter commit 8ffc06b (#1784): scripts/deploy-sites.sh reads the Version: line the way plugin_version does and no longer reuses a shop release zip, and RELEASING.md matches.
 - Developers: core files synced with WP Plugin Starter commit f8f5393 (#1775): `.github/workflows/ci.yml` and `release.yml` set up Node with `actions/setup-node` 7.2.0 (pinned by commit).
 
 ### 1.3.231
