@@ -2,7 +2,7 @@
 
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
-= Unreleased =
+= 1.3.232 =
 * Fixed (Updates from GitHub and Fixes for other plugins, GitHub builds; GitHub issue #1786): Also for plugins and themes whose auto-updates are on (SEOProStack_Github_Updates::toggled_theme and only_github_theme) now lets themes in WordPress's auto_update_themes list (such as the Kadence parent theme) auto-update when overriding host background-update blocks. New GitHub-only helper SEOProStack_Update_Fixes (includes/class-seoprostack-update-fixes.php, kept out of WordPress.org builds in .distignore-wporg, active while Fixes for other plugins is on): keeps free WordPress.org plugins (no custom Update URI, a readme.txt file and a non-Pro name/slug) in WordPress.org update checks when GPLVault Updater's update_check() strips them, prevents GPLVault_Items::update_plugins() and update_themes() from deleting or downgrading strictly newer valid offers from WordPress.org or licensed vendor updaters (keeping paid plugins without readme.txt excluded from WordPress.org), and undoes TranslatePress - Business's priority-99 auto_update_plugin refusal during background update runs when the plugin is in auto_update_plugins and GPLVault supplies its deferred download package.
 * Developers: core files synced with WP Plugin Starter commit 8ffc06b (GitHub issue #1784): scripts/deploy-sites.sh reads the Version: line the way plugin_version does and no longer reuses a shop release zip, and RELEASING.md matches.
 * Developers: core files synced with WP Plugin Starter commit f8f5393 (GitHub issue #1775): .github/workflows/ci.yml and release.yml set up Node with actions/setup-node 7.2.0 (pinned by commit).

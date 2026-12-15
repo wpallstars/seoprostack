@@ -7,7 +7,7 @@
 [![CI](https://github.com/wpallstars/seoprostack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wpallstars/seoprostack/actions/workflows/ci.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=wpallstars_seoprostack&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=wpallstars_seoprostack)
 [![License: GPL v3 or later](https://img.shields.io/badge/License-GPL%20v3%20or%20later-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/badge/release-v1.3.231-blue.svg)](https://github.com/wpallstars/seoprostack/releases)
+[![Latest release](https://img.shields.io/badge/release-v1.3.232-blue.svg)](https://github.com/wpallstars/seoprostack/releases)
 
 [![Requires WordPress](https://img.shields.io/badge/WordPress-6.2%2B-21759B.svg?logo=wordpress)](readme.txt)
 [![Tested up to](https://img.shields.io/badge/tested%20up%20to-7.2-21759B.svg?logo=wordpress)](readme.txt)
@@ -33,7 +33,7 @@ Features that are safe on any site start switched on; every other one is a switc
 
 If this saves you time, headaches and costs, feel free to [buy me a coffee](https://buymeacoffee.com/marcusquinn), or whatever you like, to invest in making more things open-source.
 
-Version: 1.3.231
+Version: 1.3.232
 
 <!-- github-only:start -->
 ## Screenshots
@@ -2860,7 +2860,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ## Changelog
 
-### Unreleased
+### 1.3.232
 
 - Fixed (**Updates from GitHub** and **Fixes for other plugins**, GitHub builds; #1786): **Also for plugins and themes whose auto-updates are on** now lets themes opted into WordPress auto-updates (such as the Kadence parent theme) auto-update under host overrides too; GPLVault Updater no longer strips free WordPress.org plugins from update checks or erases strictly newer offers from WordPress.org or licensed vendor updaters (paid plugins without `readme.txt` stay excluded from WordPress.org); and TranslatePress - Business's priority-99 auto-update block no longer stops WordPress from auto-updating it when auto-updates are enabled and GPLVault supplies the package.
 - Developers: core files synced with WP Plugin Starter commit 8ffc06b (#1784): scripts/deploy-sites.sh reads the Version: line the way plugin_version does and no longer reuses a shop release zip, and RELEASING.md matches.
