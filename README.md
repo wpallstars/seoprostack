@@ -2372,11 +2372,11 @@ Keeps the site safe to change and tells you when it is down, before your custome
 
 1. **Backups.** In hPanel, open the website's **Backups** ([guide](https://docs.hostinger.com/websites/backups)) and check recent backups are listed. Premium plans back up weekly, Business and Cloud plans daily (or add **Daily backups**). A site that takes orders, bookings or messages needs daily. Email mailboxes are not in website backups.
 2. **Before a big change** (updating by hand, an import, a new plugin), click **Generate backup** first (once a day at most) and wait until it shows in the list. Entry-level plans need Business or higher for this; until then, download the latest automatic backup instead. Once, **Download** a backup and check it holds the site's files and its database (`.sql`) file, so you know it is usable. Never test **Restore** on the live site: it overwrites the current files and database. To try changes first, use a [staging copy](https://docs.hostinger.com/wordpress/staging) where the plan includes it (not on WordPress multisite).
-3. **Updates: choose one updater**, so two never compete. In hPanel, open the WordPress site's **Security** page ([guide](https://docs.hostinger.com/wordpress/security)). **Smart auto-updates** lets Hostinger update WordPress, plugins and themes at the level you choose (keep at least security updates on; [what it changes](https://docs.hostinger.com/wordpress/hostinger-plugins/must-use-plugins/smart-auto-updates)). **Native auto-updates** leaves it to WordPress (Plugins → Enable auto-updates, per plugin). Premium plugins and themes update from their own servers with their licence or updater.
+3. **Updates: choose one updater**, so two never compete. In hPanel, open the website dashboard and go to **WordPress → Updates** ([guide](https://docs.hostinger.com/wordpress/security)). **Smart auto-updates** defaults WordPress Core updates to **Security updates only**, which skips major WordPress releases (such as 7.1 to 7.2) and leaves the site behind; click **Customize** and set **Core** (along with **Themes** and **Plugins**) to **All updates**, then click **Save** ([what it changes](https://docs.hostinger.com/wordpress/hostinger-plugins/must-use-plugins/smart-auto-updates)). **Native auto-updates** leaves plugins and themes to WordPress (Plugins → Enable auto-updates, per plugin) and sets **Core** to **All updates** (verify `WP_AUTO_UPDATE_CORE` is `true` in `wp-config.php`). Premium plugins and themes update from their own servers with their licence or updater.
 4. **Once a month**, open Dashboard → Updates (or ask your AI for `wp plugin list --update=available`), take a backup, install what is waiting, then check the home page, a form and wp-admin. Add a card for anything that broke.
 5. **Uptime alert.** On Hostinger Agency Hosting, open hPanel → **Websites → Monitoring** ([guide](https://docs.hostinger.com/websites/monitoring)) and create an alert for the site's address, sent to the support mailbox. On other plans (Cloud, Business and others do not have this menu), follow **Setup Uptime Monitoring (updown.io)**, the next task, which also gives the site a public status page. Write which one you used in a comment here.
 
-Done when a backup within the site's interval is listed (the last day for a site that needs daily, otherwise the last week), one downloaded backup has been checked, a comment here names the updater chosen and who checks updates each month, and the uptime alert is saved.
+Done when a backup within the site's interval is listed (the last day for a site that needs daily, otherwise the last week), one downloaded backup has been checked, WordPress Core auto-updates are set to **All updates** (and `WP_AUTO_UPDATE_CORE` is `true`), a comment here names the updater chosen and who checks updates each month, and the uptime alert is saved.
 
 ##### 19. Setup Uptime Monitoring (updown.io)
 
@@ -2859,6 +2859,10 @@ Deleting the plugin removes its settings (on multisite, every site's and the net
 Deactivating the plugin removes the WebP and AVIF rules from the uploads folder’s `.htaccess` (for every site when network-deactivated), the LiteSpeed request rules and the main address redirects from the site’s `.htaccess` (on multisite, when network-deactivated or deactivated on the main site) and the must-use file of Load plugins only where needed (on multisite, when network-deactivated), and Load the CSS each page uses first's stylesheet records.
 
 ## Changelog
+
+### Unreleased
+
+- Changed (**Website Setup board**, #1789): **Setup Backups, Updates and Uptime Alerts** step 3 now names Hostinger's **WordPress → Updates → Customize** path, notes that Smart auto-updates defaults Core to **Security updates only** (skipping major WordPress releases), and recommends setting **Core**, **Themes** and **Plugins** to **All updates** (with `WP_AUTO_UPDATE_CORE` set to `true`).
 
 ### 1.3.232
 
