@@ -23,11 +23,12 @@
  *   packages only: core and non-served plugins/themes cannot auto-update.
  *   Translations keep the host policy; file-modification and VCS safeguards
  *   and the later Delay automatic updates holds still apply.
- * - Its off-by-default child widens the override to every plugin whose own
- *   auto-update toggle is on (#1691): Hostinger Smart Auto Updates turns
- *   WordPress's updater off and its own updater left WordPress.org plugins
- *   with security fixes un-updated. Core, themes and translations keep the
- *   host's choice; the Plugins screen shows WordPress's toggles again.
+ * - Its off-by-default child widens the override to every plugin and theme
+ *   whose own auto-update toggle is on (#1691, #1786): Hostinger Smart Auto
+ *   Updates turns WordPress's updater off and its own updater left
+ *   WordPress.org plugins with security fixes and parent themes un-updated.
+ *   Core and translations keep the host's choice; the Plugins and Themes
+ *   screens show WordPress's toggles again.
  * - SEOPROSTACK_GITHUB_TOKEN and the `seoprostack_github_token` and
  *   `seoprostack_github_plugins` filters, from before the updater was
  *   shared, still work.
@@ -111,8 +112,8 @@ class SEOProStack_Github_Updates extends SEOProStack_Feature {
                 'type'        => 'bool',
                 'default'     => false,
                 'parent'      => self::KEY,
-                'label'       => __('Also for plugins whose auto-updates are on', 'seoprostack'),
-                'description' => __('Needs the setting above. Every plugin with auto-updates on (Plugins screen) auto-updates too, from WordPress.org or its own updater, and the Plugins screen shows the auto-update links again. Use this when the host’s own updater leaves plugin updates waiting, as Hostinger’s Smart auto-updates can. Core, themes and translations keep the host’s choice; update holds and other plugins’ auto-update filters still apply.', 'seoprostack'),
+                'label'       => __('Also for plugins and themes whose auto-updates are on', 'seoprostack'),
+                'description' => __('Needs the setting above. Every plugin and theme with auto-updates on (Plugins and Themes screens) auto-updates too, from WordPress.org or its own updater, and those screens show the auto-update links again. Use this when the host’s own updater leaves plugin or parent theme updates waiting, as Hostinger’s Smart auto-updates can. Core and translations keep the host’s choice; update holds and other plugins’ auto-update filters still apply.', 'seoprostack'),
             ),
         );
     }
@@ -121,6 +122,11 @@ class SEOProStack_Github_Updates extends SEOProStack_Feature {
      * Register hooks.
      */
     public static function boot() {
+        $update_fixes = dirname(__DIR__) . '/class-seoprostack-update-fixes.php';
+        if (is_file($update_fixes)) {
+            require_once $update_fixes;
+            SEOProStack_Update_Fixes::boot();
+        }
         if (!self::enabled()) {
             // Switched off, or waiting for Git Updater: the shared updater
             // stays off, whichever plugin's copy runs.
@@ -154,6 +160,7 @@ class SEOProStack_Github_Updates extends SEOProStack_Feature {
                     // After a host's blanket "no" at 10 (must-use plugins
                     // register first), before other plugins' later filters.
                     add_filter('auto_update_plugin', array(__CLASS__, 'toggled_plugin'), 11, 2);
+                    add_filter('auto_update_theme', array(__CLASS__, 'toggled_theme'), 11, 2);
                 }
             }
         }
@@ -249,19 +256,39 @@ class SEOProStack_Github_Updates extends SEOProStack_Feature {
     }
 
     /**
+     * Also for themes whose auto-updates are on: undo a host's blanket "no"
+     * for each theme in WordPress's own `auto_update_themes` list, matching
+     * toggled_plugin().
+     *
+     * @param mixed $update Earlier decision.
+     * @param mixed $item   Theme offer or theme details.
+     * @return mixed
+     */
+    public static function toggled_theme($update, $item) {
+        if (true === $update || !is_object($item) || !isset($item->theme) || !is_string($item->theme)) {
+            return $update;
+        }
+        if (!doing_action('wp_maybe_auto_update')) {
+            return null;
+        }
+        return in_array($item->theme, (array) get_site_option('auto_update_themes', array()), true) ? true : $update;
+    }
+
+    /**
      * @param mixed $update Earlier decision.
      * @param mixed $item Theme offer.
-     * @return bool
+     * @return bool|null
      */
     public static function only_github_theme($update, $item) {
-        unset($update);
         $themes = array('WPAllStars_GitHub_Theme_Updater', 'themes');
-        if (!is_object($item) || !isset($item->theme) || !is_string($item->theme)
-            || !is_callable($themes)) {
-            return false;
+        if (is_object($item) && isset($item->theme) && is_string($item->theme)
+            && is_callable($themes)) {
+            $served = call_user_func($themes);
+            if (isset($served[$item->theme])) {
+                return true;
+            }
         }
-        $served = call_user_func($themes);
-        return isset($served[$item->theme]);
+        return SEOProStack_Settings::get(self::KEEP_TOGGLED) ? (null === $update ? null : (bool) $update) : false;
     }
 
     /**
@@ -357,7 +384,7 @@ class SEOProStack_Github_Updates extends SEOProStack_Feature {
         $blocked = '' !== $notice;
         $message = $notice ?: __('WordPress allows background updates. GitHub updates still follow WordPress’s update requirements and any update holds.', 'seoprostack');
         if (SEOProStack_Settings::get(self::KEEP) && SEOProStack_Settings::get(self::KEEP_TOGGLED)) {
-            $message .= ' ' . __('The host override is on for GitHub plugins and every plugin with auto-updates on. Core, themes and translations keep the host’s choice; update holds still apply.', 'seoprostack');
+            $message .= ' ' . __('The host override is on for GitHub plugins and every plugin and theme with auto-updates on. Core and translations keep the host’s choice; update holds still apply.', 'seoprostack');
         } elseif (SEOProStack_Settings::get(self::KEEP)) {
             $message .= ' ' . __('The GitHub-only host override is on. Core and non-GitHub plugins and themes are excluded; update holds still apply.', 'seoprostack');
         }
