@@ -2863,6 +2863,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folder�
 ### Unreleased
 
 - Changed (**Website Setup board**, #1789): **Setup Backups, Updates and Uptime Alerts** step 3 now names Hostinger's **WordPress → Updates → Customize** path, notes that Smart auto-updates defaults Core to **Security updates only** (skipping major WordPress releases), and recommends setting **Core**, **Themes** and **Plugins** to **All updates** (with `WP_AUTO_UPDATE_CORE` set to `true`).
+- Developers: core files synced with WP Plugin Starter commit 05e6c82 (#1791): admin theme class, Scorecard workflow, SonarCloud properties, and the deploy and release-check scripts.
 
 ### 1.3.232
 
