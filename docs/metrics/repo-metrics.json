@@ -1,7 +1,7 @@
 {
   "schema": "aidevops.repo-metrics.v1",
   "schema_version": 1,
-  "generated_at": "2026-12-14T20:45:40Z",
+  "generated_at": "2026-12-16T01:49:31Z",
   "tool": {
     "name": "aidevops repo-metrics",
     "version": "1.0.0"
@@ -11,21 +11,21 @@
     "slug": "wpallstars/seoprostack"
   },
   "summary": {
-    "source_files": 1053,
-    "code": 170041,
-    "comments": 57907,
-    "blanks": 14950,
+    "source_files": 1054,
+    "code": 170282,
+    "comments": 58044,
+    "blanks": 14969,
     "languages": 10,
     "dependencies": 14
   },
   "languages": [
     {
       "name": "PHP",
-      "files": 355,
-      "code": 92268,
-      "comments": 51690,
-      "blanks": 8879,
-      "percentage": 54.26,
+      "files": 356,
+      "code": 92505,
+      "comments": 51827,
+      "blanks": 8896,
+      "percentage": 54.32,
       "color": "#4F5D95"
     },
     {
@@ -34,7 +34,7 @@
       "code": 33495,
       "comments": 0,
       "blanks": 0,
-      "percentage": 19.7,
+      "percentage": 19.67,
       "color": "#292929"
     },
     {
@@ -43,7 +43,7 @@
       "code": 13605,
       "comments": 2228,
       "blanks": 928,
-      "percentage": 8.0,
+      "percentage": 7.99,
       "color": "#f1e05a"
     },
     {
@@ -52,7 +52,7 @@
       "code": 10949,
       "comments": 1508,
       "blanks": 2637,
-      "percentage": 6.44,
+      "percentage": 6.43,
       "color": "#563d7c"
     },
     {
@@ -61,15 +61,15 @@
       "code": 9114,
       "comments": 2215,
       "blanks": 694,
-      "percentage": 5.36,
+      "percentage": 5.35,
       "color": "#89e051"
     },
     {
       "name": "Markdown",
       "files": 24,
-      "code": 6941,
+      "code": 6945,
       "comments": 0,
-      "blanks": 1690,
+      "blanks": 1692,
       "percentage": 4.08,
       "color": "#083fa1"
     },
