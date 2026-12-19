@@ -116,10 +116,13 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             ),
             self::TRAFFIC_KEY => array(
                 'type'        => 'bool',
-                'default'     => true,
-                'tab'         => 'security',
+                // A virtual script or Short link can look exactly like a missing file.
+                'default'     => false,
+                'tab'         => is_multisite() && !is_main_site() ? '' : 'security',
+                'network'     => false,
+                'panel'       => true,
                 'label'       => __('Block fake script requests', 'seoprostack'),
-                'description' => __('Stop requests for missing analytics scripts with an outside domain in the page path before WordPress starts. Leaves real files alone. Requires Apache or LiteSpeed with rewrite rules enabled. On a network, the main site controls this for all sites.', 'seoprostack'),
+                'description' => __('Stop missing analytics scripts with an outside domain in the page path before WordPress starts. Requires Apache or LiteSpeed. Check the rules in Options first. Leave off if any site serves matching short links or scripts dynamically. On a network, this affects all sites.', 'seoprostack'),
                 'reload'      => true,
             ),
         );
@@ -328,6 +331,7 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     /**
      * Match the path, never a query or referrer. RewriteRule is evaluated
      * before its conditions, so ordinary page views incur no file lookup.
+     * Multisite rewrites a site's prefixed core and content URLs later.
      *
      * @return string[]
      */
@@ -338,7 +342,7 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
-            'RewriteRule ^[^/]+/(.*/)?(google-analytics\.com/(ga|analytics)\.js|googletagmanager\.com/gtm\.js|connect\.facebook\.net/[^/]+/fbevents\.js)/?$ - [F,L,NC]',
+            'RewriteRule ^(?!([^/]+/)?wp-(admin|includes|content)/)[^/]+/(.*/)?(google-analytics\.com/(ga|analytics)\.js|googletagmanager\.com/gtm\.js|connect\.facebook\.net/[^/]+/fbevents\.js)/?$ - [F,L,NC]',
             '</IfModule>',
         );
     }
@@ -358,8 +362,8 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             } else {
                 echo '<p>' . esc_html__('No local rule confirmed. On Nginx or a managed server ask the host to reject these missing scripts before forwarding requests to WordPress.', 'seoprostack') . '</p>';
             }
-            echo '<details><summary>' . esc_html__('Apache and LiteSpeed rules', 'seoprostack') . '</summary><pre class="sps-code">' . esc_html(implode("\n", self::traffic_rules())) . '</pre></details>';
         }
+        echo '<details><summary>' . esc_html__('Apache and LiteSpeed rules', 'seoprostack') . '</summary><pre class="sps-code">' . esc_html(implode("\n", self::traffic_rules())) . '</pre></details>';
         echo '<details><summary>' . esc_html__('Cloudflare and firewall setup', 'seoprostack') . '</summary>';
         echo '<p>' . esc_html__('Advice only. This switch does not change your firewall. Proxy the website, block fake script paths there too and redirect known page addresses to their preferred spelling before they reach your server. A file extension alone does not mean a file exists.', 'seoprostack') . '</p>';
         echo '<p>' . esc_html__('Cache public pages only. Keep sign-ins, private sessions, forms, baskets, checkout and APIs out of the cache. Check that a second anonymous visit is a cache hit.', 'seoprostack') . '</p>';
@@ -392,7 +396,12 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             return false;
         }
         $old    = isset($saved['targets']) && is_array($saved['targets']) ? $saved['targets'] : array();
-        $status = self::block_write_all(array_unique(array_merge($old, $targets)), $targets, $write, $marker);
+        $files  = array_unique(array_merge($old, $targets));
+        $status = self::block_write_all($files, $targets, $write, $marker);
+        if ('unwritable' === $status) {
+            // Include former targets so the next sync retries failed removals.
+            $targets = $files;
+        }
         self::block_save($state, $on, array('hash' => $want, 'targets' => $targets, 'status' => $status), $write);
         return true;
     }
@@ -469,10 +478,8 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      */
     private static function block_save($state, $on, array $saved, array $write) {
         global $is_nginx;
-        if (!$on) {
-            if ('written' === $saved['status']) {
-                delete_site_option($state);
-            }
+        if (!$on && 'written' === $saved['status']) {
+            delete_site_option($state);
             return;
         }
         if ('written' === $saved['status'] && !$write) {
@@ -742,10 +749,6 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      * @param string $key Setting key.
      */
     public static function network_panel($key) {
-        if (self::TRAFFIC_KEY === $key) {
-            self::traffic_panel();
-            return;
-        }
         if (self::KEY !== $key) {
             return;
         }
