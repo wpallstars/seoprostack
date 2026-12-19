@@ -507,6 +507,7 @@ final class SEOProStack_Setup {
             'seoprostack_autoload_changes',            // SEOProStack_Autoload_Options::CHANGES
             'seoprostack_litespeed_server',            // SEOProStack_Litespeed::OPTION
             'seoprostack_hardening_files',             // SEOProStack_Hardening::FILES_STATE (single site)
+            'seoprostack_script_probes',               // SEOProStack_Hardening::TRAFFIC_STATE (single site)
             'seoprostack_nextgen_synced',              // SEOProStack_Nextgen_Images::SYNCED
             'seoprostack_noabort_rules',               // SEOProStack_Plugin_Fixes::NOABORT_SYNCED (single site)
             'seoprostack_restrict_imported',           // SEOProStack_Restrict_Content::IMPORT_OPTION

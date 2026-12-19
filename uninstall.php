@@ -607,6 +607,7 @@ delete_site_option(SEOProStack_Tutor_Push_Worker::STATE);
 $seoprostack_blocks = array(
     'seoprostack_hardening_files'   => 'SEO Pro Stack log and backup files',
     'seoprostack_hardening_uploads' => 'SEO Pro Stack PHP in uploads',
+    'seoprostack_script_probes'     => 'SEO Pro Stack script probes',
     'seoprostack_host_redirect'     => 'SEO Pro Stack main address',
 );
 foreach ($seoprostack_blocks as $seoprostack_state => $seoprostack_marker) {

@@ -200,6 +200,12 @@ WordPress 7.0 fades from one wp-admin screen to the next, using the browser’s 
 - No effect before WordPress 7.0, which has no fade, or for people whose system asks for reduced motion, who never get it.
 - Goes well with Load pages before the click’s **Also in the admin**, which downloads admin screens when you point at their links and shows the next screen’s menu entry and title as soon as you click.
 
+### Block fake script requests (Security)
+
+On by default. Some scanners append a third-party analytics address to many page paths. WordPress may start for every missing script. On Apache and LiteSpeed the main site's next admin request adds a marked `SEO Pro Stack script probes` block before WordPress. It refuses GET and HEAD for missing Google Analytics, Tag Manager and Facebook pixel scripts with their external hostname nested in the path. It does not inspect query strings, block real files or stop a browser loading the genuine external script. Sites that serve these paths dynamically can turn this off. The main site's setting covers the network. Switching off or deactivating removes the block; uninstall retries using `seoprostack_script_probes`.
+
+The card reports the local write, not whether the server honours it. **Cloudflare and firewall setup** is advice, including for Nginx. The plugin does not change remote rules, collect visitor addresses or request a firewall key. A local refusal still reaches the host. At the edge, protect public page routes against both single-source and distributed bursts, preserve authenticated and service traffic, and monitor uncached responses separately.
+
 ### Turn off unused remote access (Security)
 
 On by default, with five independent choices; the last three are ticked by default:
@@ -2862,6 +2868,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folder�
 
 ### Unreleased
 
+- Added **Block fake script requests** in Security and advice on Cloudflare, rate limits and origin monitoring (#1798).
 - Changed (**Website Setup board**, #1789): **Setup Backups, Updates and Uptime Alerts** step 3 now names Hostinger's **WordPress → Updates → Customize** path, notes that Smart auto-updates defaults Core to **Security updates only** (skipping major WordPress releases), and recommends setting **Core**, **Themes** and **Plugins** to **All updates** (with `WP_AUTO_UPDATE_CORE` set to `true`).
 - Developers: core files synced with WP Plugin Starter commit 05e6c82 (#1791): admin theme class, Scorecard workflow, SonarCloud properties, and the deploy and release-check scripts.
 
