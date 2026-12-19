@@ -1,5 +1,11 @@
 # SEO Pro Stack design
 
+## Security cards
+
+Keep the result of local server changes visible. Put the rule preview and
+external firewall advice in separate disclosures within the existing panel.
+Never present setup advice as a verified or enabled provider setting.
+
 ## Colour mode
 
 Every wp-admin screen has a per-person colour mode (`SEOProStack_Admin_Whole_Theme`).

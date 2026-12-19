@@ -78,6 +78,10 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     /** Site option: what the PHP in uploads block holds, where, and how writing went. */
     const UPLOADS_STATE = 'seoprostack_hardening_uploads';
 
+    const TRAFFIC_KEY    = 'block_script_probes';
+    const TRAFFIC_MARKER = 'SEO Pro Stack script probes';
+    const TRAFFIC_STATE  = 'seoprostack_script_probes';
+
     /**
      * Choices ticked by default: safe on any site. XML-RPC and application
      * passwords stay unticked, as Jetpack, mobile apps and integrations use
@@ -108,6 +112,17 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
                 'parent'      => self::KEY,
                 'label'       => __('Turn off', 'seoprostack'),
                 'options'     => array(__CLASS__, 'item_options'),
+                'reload'      => true,
+            ),
+            self::TRAFFIC_KEY => array(
+                'type'        => 'bool',
+                // A virtual script or Short link can look exactly like a missing file.
+                'default'     => false,
+                'tab'         => is_multisite() && !is_main_site() ? '' : 'security',
+                'network'     => false,
+                'panel'       => true,
+                'label'       => __('Block fake script requests', 'seoprostack'),
+                'description' => __('Stop missing analytics scripts with an outside domain in the page path before WordPress starts. Requires Apache or LiteSpeed. Check the rules in Options first. Leave off if any site serves matching short links or scripts dynamically. On a network, this affects all sites.', 'seoprostack'),
                 'reload'      => true,
             ),
         );
@@ -303,6 +318,58 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
         }
         $on = self::uploads_on();
         self::block_sync(self::UPLOADS_MARKER, self::UPLOADS_STATE, $on ? self::uploads_targets() : null, self::uploads_rules());
+        $on = SEOProStack_Settings::get(self::TRAFFIC_KEY);
+        self::block_sync(self::TRAFFIC_MARKER, self::TRAFFIC_STATE, $on ? self::traffic_targets() : null, self::traffic_rules());
+    }
+
+    /** Only the home directory, not separate content or upload roots. */
+    private static function traffic_targets() {
+        $root = self::folders()[0];
+        return '/' === $root ? array() : array($root . '.htaccess');
+    }
+
+    /**
+     * Match the path, never a query or referrer. RewriteRule is evaluated
+     * before its conditions, so ordinary page views incur no file lookup.
+     * Multisite rewrites a site's prefixed core and content URLs later.
+     *
+     * @return string[]
+     */
+    public static function traffic_rules() {
+        return array(
+            '<IfModule mod_rewrite.c>',
+            'RewriteEngine On',
+            'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
+            'RewriteCond %{REQUEST_FILENAME} !-f',
+            'RewriteCond %{REQUEST_FILENAME} !-d',
+            'RewriteRule ^(?!([^/]+/)?wp-(admin|includes|content)/)[^/]+/(.*/)?(google-analytics\.com/(ga|analytics)\.js|googletagmanager\.com/gtm\.js|connect\.facebook\.net/[^/]+/fbevents\.js)/?$ - [F,L,NC]',
+            '</IfModule>',
+        );
+    }
+
+    /** Report local state only. A saved block is not evidence that a firewall is active. */
+    private static function traffic_panel() {
+        $saved  = (array) get_site_option(self::TRAFFIC_STATE, array());
+        $status = isset($saved['status']) ? $saved['status'] : '';
+        echo '<div class="sps-panel-note">';
+        if (is_multisite() && (is_network_admin() || !is_main_site())) {
+            echo '<p>' . esc_html__('Check the main site’s Security tab for the shared server rule.', 'seoprostack') . '</p>';
+        } elseif ('unwritable' === $status) {
+            echo '<p>' . esc_html__('Could not update .htaccess. Check file permissions and the SEO Pro Stack script probes block before retrying.', 'seoprostack') . '</p>';
+        } elseif (SEOProStack_Settings::get(self::TRAFFIC_KEY)) {
+            if ('written' === $status && !empty($saved['targets'])) {
+                echo '<p>' . esc_html__('Rules written to .htaccess. Check that the server honours them and real scripts still load.', 'seoprostack') . '</p>';
+            } else {
+                echo '<p>' . esc_html__('No local rule confirmed. On Nginx or a managed server ask the host to reject these missing scripts before forwarding requests to WordPress.', 'seoprostack') . '</p>';
+            }
+        }
+        echo '<details><summary>' . esc_html__('Apache and LiteSpeed rules', 'seoprostack') . '</summary><pre class="sps-code">' . esc_html(implode("\n", self::traffic_rules())) . '</pre></details>';
+        echo '<details><summary>' . esc_html__('Cloudflare and firewall setup', 'seoprostack') . '</summary>';
+        echo '<p>' . esc_html__('Advice only. This switch does not change your firewall. Proxy the website, block fake script paths there too and redirect known page addresses to their preferred spelling before they reach your server. A file extension alone does not mean a file exists.', 'seoprostack') . '</p>';
+        echo '<p>' . esc_html__('Cache public pages only. Keep sign-ins, private sessions, forms, baskets, checkout and APIs out of the cache. Check that a second anonymous visit is a cache hit.', 'seoprostack') . '</p>';
+        echo '<p>' . esc_html__('Compare public page requests per address and across the whole site. Limit fast repeats and challenge suspicious bursts from many addresses. Exclude verified crawlers and service calls from challenges. Test on one site first.', 'seoprostack') . '</p>';
+        echo '<p>' . esc_html__('Watch the server’s failed requests and refused database connections. Check for real page content as well as a successful status: a cached home page can hide a failure.', 'seoprostack') . '</p>';
+        echo '</details></div>';
     }
 
     /**
@@ -329,7 +396,12 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             return false;
         }
         $old    = isset($saved['targets']) && is_array($saved['targets']) ? $saved['targets'] : array();
-        $status = self::block_write_all(array_unique(array_merge($old, $targets)), $targets, $write, $marker);
+        $files  = array_unique(array_merge($old, $targets));
+        $status = self::block_write_all($files, $targets, $write, $marker);
+        if ('unwritable' === $status) {
+            // Include former targets so the next sync retries failed removals.
+            $targets = $files;
+        }
         self::block_save($state, $on, array('hash' => $want, 'targets' => $targets, 'status' => $status), $write);
         return true;
     }
@@ -406,10 +478,8 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      */
     private static function block_save($state, $on, array $saved, array $write) {
         global $is_nginx;
-        if (!$on) {
-            if ('written' === $saved['status']) {
-                delete_site_option($state);
-            }
+        if (!$on && 'written' === $saved['status']) {
+            delete_site_option($state);
             return;
         }
         if ('written' === $saved['status'] && !$write) {
@@ -584,6 +654,10 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      * @param array  $field Schema entry.
      */
     public static function panel($key, $field = array()) {
+        if (self::TRAFFIC_KEY === $key) {
+            self::traffic_panel();
+            return;
+        }
         if (self::KEY !== $key) {
             return;
         }
@@ -694,6 +768,7 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
         }
         self::block_remove(self::FILES_MARKER, self::FILES_STATE, self::files_targets());
         self::block_remove(self::UPLOADS_MARKER, self::UPLOADS_STATE, self::uploads_targets());
+        self::block_remove(self::TRAFFIC_MARKER, self::TRAFFIC_STATE, self::traffic_targets());
     }
 
     /**
