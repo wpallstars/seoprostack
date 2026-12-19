@@ -260,6 +260,15 @@ function seoprostack_uninstall_site() {
     wp_unschedule_hook('seoprostack_avatar_gravatar_import');
     wp_unschedule_hook('seoprostack_front_verify');
 
+    seoprostack_uninstall_links();
+    seoprostack_uninstall_media();
+    seoprostack_uninstall_site_records();
+}
+
+/** Remove site-specific connections, stored notices and the plugin's Short links. */
+function seoprostack_uninstall_links() {
+    global $wpdb;
+
     // Copied content and excerpts stay; only the sync fingerprint is ours.
     delete_post_meta_by_key('_seoprostack_field_content_hash');
 
@@ -300,6 +309,11 @@ function seoprostack_uninstall_site() {
     foreach (is_array($terms) ? $terms : array() as $term_id) {
         wp_delete_term((int) $term_id, 'sps_short_link_cat');
     }
+}
+
+/** Remove generated picture copies and local media records, never the owner's originals. */
+function seoprostack_uninstall_media() {
+    global $wpdb;
 
     // WebP and AVIF copies (photo.jpg.webp, photo.jpg.avif) of every picture
     // and size. Deactivation already removed the rules that served them.
@@ -381,6 +395,11 @@ function seoprostack_uninstall_site() {
     foreach (array('_seoprostack_screenshot', '_seoprostack_screenshot_url', '_seoprostack_screenshot_taken') as $meta_key) {
         delete_post_meta_by_key($meta_key);
     }
+}
+
+/** Remove remaining presentation and content metadata, generated files and transients. */
+function seoprostack_uninstall_site_records() {
+    global $wpdb;
 
     // Menu item visibility rules: those items show to everyone again (or
     // follow Nav Menu Roles' rules, if it is still installed).
