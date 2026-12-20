@@ -149,9 +149,6 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= Unreleased =
-* Changed: Google Cloud setup and translation cost examples.
-
 = 1.3.233 =
 * Added: Optional fake script blocking and firewall advice.
 * Changed: Hostinger setup guidance.

@@ -2372,7 +2372,7 @@ translations still display. Keep unused templates off.
 the monthly credit covers the first 500,000 characters, then US$20 per
 million. The credit is shared, not per site or language. These examples assume
 one target language, the full credit available and 3,000 characters per page.
-Each row is a separate month, before tax.
+Each example is a separate month, before tax.
 
 - First translation of 1,000 new pages: 3 million characters, **$50**.
 - Repeat visits to unchanged translations: **$0**.
@@ -2388,21 +2388,22 @@ a bulk translation.
 1. In the [Google Cloud console](https://console.cloud.google.com/), select
    your project from **Setup Google Cloud**. Under
    **APIs & Services → Library**, enable **Cloud Translation API**.
-2. Under **Credentials → Create credentials → API key**, create a
-   [dedicated key](https://cloud.google.com/docs/authentication/api-keys).
-   Restrict it to **Cloud Translation API** only. Under **Websites**, allow
-   only the HTTP referrer shown by TranslatePress for each site you intend to
-   translate.
-3. In WordPress → **Settings → TranslatePress → Automatic Translation**,
-   choose **Google Translate v2** and enter your own
-   **Google Translate API Key**. Never post it in a task or comment. Enable
-   **Block crawlers** and set a daily character limit. Start with
-   **10,000 per day** on the main site. Each template has its own limit. A
-   large first translation may take many days; raise the limit only for a
-   planned batch and lower it afterwards.
-4. Enable automatic translation and save. Test a new sentence in another
-   language, then check usage in your own project. Repeat only on sites that
-   need translation.
+2. In WordPress → **Settings → TranslatePress → Automatic Translation**,
+   switch on **Enable Automatic Translation** to reveal the options. Choose
+   **Google Translate v2** and note the address under **Your HTTP referrer
+   is**. Do not save yet.
+3. Back in Google Cloud, open **APIs & Services → Credentials** and choose
+   **Create credentials → API key**. Restrict this
+   [dedicated key](https://cloud.google.com/docs/authentication/api-keys)
+   to **Cloud Translation API** only. Under **Websites**, allow only the
+   referrer you just noted for each site you intend to translate.
+4. In TranslatePress, enter your own **Google Translate API Key**. Never post
+   it in a task or comment. Enable **Block crawlers** and set a daily character
+   limit. Start with **10,000 per day** on the main site. Each template has
+   its own limit. A large first translation may take many days; raise the
+   limit only for a planned batch and lower it afterwards.
+5. Save and test a new sentence in another language. Check usage in your own
+   project. Repeat only on sites that need translation.
 
 Done when new text translates using your key and you have checked the limits
 and billing alerts.
