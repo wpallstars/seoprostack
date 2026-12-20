@@ -122,6 +122,8 @@ final class SEOProStack_Keep_Cached_Queue {
         $queue            = self::get();
         $queue['full']    = true;
         $queue['map']     = array();
+        // A new purge or a repaired origin needs a fresh retry budget.
+        $queue['stops']   = 0;
         $queue['network'] = $queue['network'] || $network;
         $queue['preload'] = $queue['preload'] || $preload;
         if ($network) {
@@ -280,6 +282,11 @@ final class SEOProStack_Keep_Cached_Queue {
         }
         delete_option(self::OPTION);
         self::record($stats, $latest['opened'], $gave_up);
+        self::start_preload($latest, $gave_up);
+    }
+
+    /** Hand off to an already configured crawler after our own requests. */
+    private static function start_preload(array $latest, $gave_up) {
         $crawl = $latest['crawl'] || ($gave_up && SEOProStack_Keep_Cached_Requests::litespeed_crawler());
         if ($crawl && class_exists('SEOProStack_Litespeed_Crawler')) {
             SEOProStack_Litespeed_Crawler::start();

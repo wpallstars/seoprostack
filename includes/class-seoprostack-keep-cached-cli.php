@@ -78,12 +78,18 @@ final class SEOProStack_Keep_Cached_CLI {
         if ('comprehensive' === SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH)) {
             WP_CLI::log('Priority pages only. Use --queue to include the sitemap in bounded background batches.');
         }
-        $urls    = SEOProStack_Keep_Cached_Pages::to_open($network);
+        $blogs = array();
+        $urls  = SEOProStack_Keep_Cached_Pages::to_open($network, $blogs);
         if (!empty($assoc['dry-run'])) {
             WP_CLI::log(implode("\n", $urls));
             WP_CLI::success(sprintf('%d pages.', count($urls)));
             return;
         }
+        self::fill($urls, $blogs, $network);
+    }
+
+    /** Immediate, interactive fill; each network URL uses its own site's route. */
+    private static function fill(array $urls, array $blogs, $network) {
         if ('litespeed' === SEOProStack_Keep_Cached_Requests::page_cache() && !SEOProStack_Litespeed::deliver_purge()) {
             WP_CLI::warning('LiteSpeed Cache still holds a purge the server did not take: pages may answer from the cache as before it.');
         }
@@ -93,7 +99,7 @@ final class SEOProStack_Keep_Cached_CLI {
         $stopped = false;
         foreach ($urls as $url) {
             $answers = array();
-            $opened  = SEOProStack_Keep_Cached_Requests::open($url, $mobile);
+            $opened  = SEOProStack_Keep_Cached_Requests::open($url, $mobile, $blogs[$url] ?? 0);
             foreach ($opened as $answer) {
                 $code = is_int($answer['code']) ? $answer['code'] : SEOProStack_Keep_Cached_Requests::reason($answer['code']);
                 $answers[] = trim($code . ' ' . $answer['cache']);

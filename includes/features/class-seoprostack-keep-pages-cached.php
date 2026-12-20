@@ -680,6 +680,15 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
         } elseif ($queue['full'] && !$queue['map'] && count($queue['urls']) < SEOProStack_Keep_Cached_Pages::MAX) {
             $queue = SEOProStack_Keep_Cached_Queue::plan($queue, $start, $budget);
         }
+        $opened = self::open_batch($queue, $start, $budget);
+        $left   = SEOProStack_Keep_Cached_Queue::get();
+        if ($opened && !$left['urls'] && !$left['full']) {
+            self::hold();
+        }
+    }
+
+    /** Open the planned pages. Only a fill with some success can prime the check. */
+    private static function open_batch(array $queue, $start, $budget) {
         $mobile  = SEOProStack_Keep_Cached_Requests::mobile_copy();
         $slow    = self::slow();
         $opened  = array();
@@ -691,11 +700,12 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
                 break;
             }
             $began   = microtime(true);
-            $answers = SEOProStack_Keep_Cached_Requests::open($url, $mobile, isset($queue['blogs'][$url]) ? $queue['blogs'][$url] : 0);
+            $blog    = $queue['blogs'][$url] ?? 0;
+            $answers = SEOProStack_Keep_Cached_Requests::open($url, $mobile, $blog);
             if (SEOProStack_Keep_Cached_Requests::count_answers($answers, $stats)) {
                 $opened[] = $url;
             } elseif (SEOProStack_Keep_Cached_Requests::refused($answers)) {
-                if (empty($queue['blogs'][$url]) || get_current_blog_id() === $queue['blogs'][$url]) {
+                if (!$blog || get_current_blog_id() === $blog) {
                     self::repair($answers[0]['code']);
                 }
                 $refused = $url;
@@ -710,9 +720,6 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             }
         }
         SEOProStack_Keep_Cached_Queue::done($opened, (int) floor($start), '' !== $refused, $refused, $stats, $skipped);
-        $left = SEOProStack_Keep_Cached_Queue::get();
-        if (($opened || $queue['opened']) && '' === $refused && !$left['urls'] && !$left['full']) {
-            self::hold();
-        }
+        return '' === $refused && ($opened || $queue['opened']);
     }
 }

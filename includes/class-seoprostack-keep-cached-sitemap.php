@@ -46,11 +46,19 @@ final class SEOProStack_Keep_Cached_Sitemap {
         if (!$slice || ($child && $slice['index'])) {
             return null;
         }
+        return array(
+            'urls' => $slice['index'] ? array() : SEOProStack_Keep_Cached_Pages::clean($slice['urls'], self::PAGES),
+            'map'  => self::advance($map, $slice),
+        );
+    }
+
+    /** Finish this file before resuming the next index slice. */
+    private static function advance(array $map, array $slice) {
         if ($slice['index']) {
             $map = array('offset' => 0, 'files' => $slice['urls'], 'resume' => $slice['resume']);
         } elseif ($slice['resume']) {
             $map['offset'] = $slice['resume'];
-        } elseif ($child) {
+        } elseif (!empty($map['files'])) {
             array_shift($map['files']);
             $map['offset'] = 0;
         } else {
@@ -59,10 +67,7 @@ final class SEOProStack_Keep_Cached_Sitemap {
         if (isset($map['files']) && !$map['files']) {
             $map = $map['resume'] ? array('offset' => $map['resume']) : array();
         }
-        return array(
-            'urls' => $slice['index'] ? array() : SEOProStack_Keep_Cached_Pages::clean($slice['urls'], self::PAGES),
-            'map'  => $map,
-        );
+        return $map;
     }
 
     /** Same scheme, authority, port and site path. No credentials, traversal or queries. */
@@ -112,11 +117,23 @@ final class SEOProStack_Keep_Cached_Sitemap {
 
     /** Only direct sitemap/loc and url/loc elements, not image or video locations. */
     private static function locations(XMLReader $reader, $offset) {
-        $index = null;
+        while ($reader->read()) {
+            if (XMLReader::ELEMENT === $reader->nodeType) {
+                if (!in_array($reader->localName, array('urlset', 'sitemapindex'), true)) {
+                    return null;
+                }
+                return self::entries($reader, $offset, 'sitemapindex' === $reader->localName);
+            }
+        }
+        return null;
+    }
+
+    /** Iterate the records below a recognised root, without building a DOM. */
+    private static function entries(XMLReader $reader, $offset, $index) {
         $item  = false;
         $urls  = array();
         $seen  = 0;
-        $end   = false;
+        $end   = $reader->isEmptyElement;
         while ($reader->read()) {
             if (XMLReader::END_ELEMENT === $reader->nodeType && 0 === $reader->depth) {
                 $end = true;
@@ -124,13 +141,7 @@ final class SEOProStack_Keep_Cached_Sitemap {
             if (XMLReader::ELEMENT !== $reader->nodeType) {
                 continue;
             }
-            if (0 === $reader->depth) {
-                if (!in_array($reader->localName, array('urlset', 'sitemapindex'), true)) {
-                    return null;
-                }
-                $index = 'sitemapindex' === $reader->localName;
-                $end   = $reader->isEmptyElement;
-            } elseif (1 === $reader->depth) {
+            if (1 === $reader->depth) {
                 $item = ($index ? 'sitemap' : 'url') === $reader->localName;
             } elseif ($item && 2 === $reader->depth && 'loc' === $reader->localName) {
                 if (++$seen <= $offset) {
@@ -145,6 +156,6 @@ final class SEOProStack_Keep_Cached_Sitemap {
                 }
             }
         }
-        return $end && null !== $index ? array('index' => $index, 'urls' => $urls, 'resume' => 0) : null;
+        return $end ? array('index' => $index, 'urls' => $urls, 'resume' => 0) : null;
     }
 }

@@ -137,6 +137,7 @@ final class SEOProStack_Keep_Cached_Requests {
     public static function open($url, $mobile, $blog = 0) {
         if ($blog) {
             switch_to_blog($blog);
+            $mobile = self::mobile_copy();
         }
         $resolve = self::resolver($url);
         $crawler = 'litespeed' === self::page_cache();
@@ -311,11 +312,16 @@ final class SEOProStack_Keep_Cached_Requests {
         if (class_exists('SEOProStack_Keep_Cached_Queue')) {
             SEOProStack_Keep_Cached_Queue::add(array($url), 30);
         }
+        self::log_refresh();
+        return true;
+    }
+
+    /** Log only on sites with the WordPress debug log enabled. */
+    private static function log_refresh() {
         if (defined('WP_DEBUG') && WP_DEBUG && defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) {
             // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
             error_log('[SEO Pro Stack] The cached home page had no Used CSS: purged it to be built again.');
         }
-        return true;
     }
 
     /**

@@ -63,11 +63,13 @@ final class SEOProStack_Keep_Cached_Pages {
      * @param bool $network Every site of the network.
      * @return string[]
      */
-    public static function to_open($network) {
+    public static function to_open($network, &$blogs = array()) {
         if ($network && is_multisite()) {
-            $first = self::network(0, 0, 0, 0, 1)['urls'];
+            $first  = self::network(0, 0, 0, 0, 1);
+            $second = self::network(0, 0, 0, 0, 2);
+            $blogs  = $first['blogs'] + $second['blogs'];
             // Nothing is queued here: each round may list up to MAX, so a site with many languages is not left out.
-            return array_merge($first, self::network(0, 0, 0, 0, 2)['urls']);
+            return array_merge($first['urls'], $second['urls']);
         }
         return self::of_site(self::MAIN_MAX, self::site_max(), true);
     }
@@ -425,8 +427,8 @@ final class SEOProStack_Keep_Cached_Pages {
             if ($closer) {
                 continue;
             }
-            if ('' === $region && ('HEADER' === $tag || 'FOOTER' === $tag) && self::site_part($tags)) {
-                $part   = 'HEADER' === $tag ? 'header' : 'footer';
+            if ('' === $region && in_array($tag, array('HEADER', 'FOOTER'), true) && self::site_part($tags)) {
+                $part   = strtolower($tag);
                 $region = $tag;
                 $depth  = 1;
             } elseif ('A' === $tag) {
