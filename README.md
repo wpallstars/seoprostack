@@ -2316,13 +2316,26 @@ Done when a first backup appears in the bucket.
 
 ##### 13. Setup Google Cloud
 
-Google services the site uses (such as Maps, or Cloud Translation on a site in more than one language) are billed through a Google Cloud project. Search Console, which is free, has its own task.
+Your business owns the Google Cloud project and pays Google for the services
+you enable, even on managed hosting. Search Console is free and separate.
 
-1. Sign in to the [Google Cloud console](https://console.cloud.google.com/) with the business's Google account.
-2. Create a billing account (a card is needed; most small sites stay in the free monthly credit), then a project named after the site.
-3. Set a [budget alert](https://cloud.google.com/billing/docs/how-to/budgets), such as 20 a month in your currency. It emails you as spending nears the amount but does not stop it: when one arrives, check what is using the API and lower or turn off what you do not need. To set a hard limit, [cap each API's daily requests](https://cloud.google.com/apis/docs/capping-api-usage).
+1. Sign in to the [Google Cloud console](https://console.cloud.google.com/)
+   with a Google account your business controls. Create or select a project
+   for this site and link your business's billing account. If you need a
+   billing account, add a payment method.
+2. Set a
+   [monthly budget alert](https://cloud.google.com/billing/docs/how-to/budgets)
+   and check who receives it. **Alerts do not stop spending.** Review Billing
+   → Reports by project and service and
+   [set quotas](https://cloud.google.com/apis/docs/capping-api-usage) where
+   available.
+3. Follow the setup task for each service you need, such as Cloud Translation
+   or Places API (New). Enable only those APIs. Use a separate restricted key
+   for each service, never a key copied from another business. Put keys only
+   in the specified settings or secret store, never on this board.
 
-Done when the project exists with billing and a budget alert.
+Done when you control the project, billing and alerts. Check the cost examples
+in Setup Google Translation before enabling automatic translation.
 
 ##### 14. Setup Google Search Console
 
@@ -2350,15 +2363,49 @@ Optional, with Rank Math: turn on its **Instant Indexing** module, which tells B
 
 *Added on sites where the `translatepress-multilingual` plugin is active.*
 
-TranslatePress translates the site's pages into its other languages automatically, with Google's Cloud Translation API, billed to the Google Cloud project from **Setup Google Cloud**. Google gives a free allowance each month; after it, you pay by the number of characters translated.
+Your business pays Google for new text sent for translation, not for page
+views. Leave automatic translation off until you have your own key. Saved
+translations still display. Keep unused templates off.
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), in the site's project, open **APIs & Services → Library**, find **Cloud Translation API** and click **Enable**.
-2. Open **APIs & Services → Credentials → Create credentials → API key** ([Google's guide to API keys](https://cloud.google.com/docs/authentication/api-keys)).
-3. Restrict the key. **API restrictions:** Cloud Translation API only. **Application restrictions:** Websites, with the address TranslatePress shows as **Your HTTP referrer is** under its Google key (TranslatePress sends it with each request).
-4. In WordPress, open **Settings → TranslatePress → Automatic Translation**, turn on **Enable Automatic Translation**, choose **Google Translate v2**, paste the key as the **Google Translate API Key** and save. Set **Limit machine translation / characters per day** so one busy day cannot run up the bill.
-5. Open a page in another language that was not translated before: it shows translated.
+**What might 1,000 pages cost?**
+[Google Cloud Translation Basic pricing](https://cloud.google.com/products/translate/pricing):
+the monthly credit covers the first 500,000 characters, then US$20 per
+million. The credit is shared, not per site or language. These examples assume
+one target language, the full credit available and 3,000 characters per page.
+Each row is a separate month, before tax.
 
-A site copied from another one has that site's key here: replace it with yours. Never paste the key into a task or comment. Done when a new page translates and the key comes from your own project.
+- First translation of 1,000 new pages: 3 million characters, **$50**.
+- Repeat visits to unchanged translations: **$0**.
+- Edits across 1,000 pages sending 300 characters each: 300,000 characters,
+  **$0**. At 750 each: 750,000 characters, **$5**.
+
+TranslatePress saves translated strings and reuses them. A small edit can send
+the whole changed paragraph, not just the words you edited. Dynamic text and
+templates can add usage. Count characters sent for each target language before
+subtracting the credit once. Check current prices and your other usage before
+a bulk translation.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), select
+   your project from **Setup Google Cloud**. Under
+   **APIs & Services → Library**, enable **Cloud Translation API**.
+2. Under **Credentials → Create credentials → API key**, create a
+   [dedicated key](https://cloud.google.com/docs/authentication/api-keys).
+   Restrict it to **Cloud Translation API** only. Under **Websites**, allow
+   only the HTTP referrer shown by TranslatePress for each site you intend to
+   translate.
+3. In WordPress → **Settings → TranslatePress → Automatic Translation**,
+   choose **Google Translate v2** and enter your own
+   **Google Translate API Key**. Never post it in a task or comment. Enable
+   **Block crawlers** and set a daily character limit. Start with
+   **10,000 per day** on the main site. Each template has its own limit. A
+   large first translation may take many days; raise the limit only for a
+   planned batch and lower it afterwards.
+4. Enable automatic translation and save. Test a new sentence in another
+   language, then check usage in your own project. Repeat only on sites that
+   need translation.
+
+Done when new text translates using your key and you have checked the limits
+and billing alerts.
 
 ##### 17. Setup Payment Processing
 
@@ -2867,6 +2914,12 @@ Deleting the plugin removes its settings (on multisite, every site's and the net
 Deactivating the plugin removes the WebP and AVIF rules from the uploads folder’s `.htaccess` (for every site when network-deactivated), the LiteSpeed request rules and the main address redirects from the site’s `.htaccess` (on multisite, when network-deactivated or deactivated on the main site) and the must-use file of Load plugins only where needed (on multisite, when network-deactivated), and Load the CSS each page uses first's stylesheet records.
 
 ## Changelog
+
+### Unreleased
+
+- Changed (Website Setup, #1803): the Google Cloud and Translation tasks explain
+  business-owned billing, restricted keys, saved text and what translating
+  1,000 pages could cost.
 
 ### 1.3.233
 
