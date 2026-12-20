@@ -2,6 +2,9 @@
 
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
+= Unreleased =
+* Faster (Security, #1811): Block fake script requests handles missing script and style maps and selected plain private REST reads before WordPress starts. Respect earlier redirects and pass requests with authentication hints to WordPress.
+
 = 1.3.235 =
 * Fixed (Keep pages cached, #1807): report failed attempts instead of counting them as opened. Retry connection and server errors with backoff. On a failed managed route, verify a replacement LiteSpeed origin before saving and refilling. Preserve administrator settings.
 * Added (Keep pages cached, #1807): site health in Speed and wp seoprostack keep-cached --status, a --queue command, and Essential, Standard and Comprehensive warming depths. The default stays Automatic. Sitemap batches keep the account's existing resource limits.
