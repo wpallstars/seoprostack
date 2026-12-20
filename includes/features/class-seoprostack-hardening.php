@@ -122,7 +122,7 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
                 'network'     => false,
                 'panel'       => true,
                 'label'       => __('Block fake script requests', 'seoprostack'),
-                'description' => __('Stop missing analytics scripts with an outside domain in the page path before WordPress starts. Requires Apache or LiteSpeed. Check the rules in Options first. Leave off if any site serves matching short links or scripts dynamically. On a network, this affects all sites.', 'seoprostack'),
+                'description' => __('Stop fake analytics scripts, missing script and style maps and plain anonymous requests for selected private reports before WordPress starts. Requires Apache or LiteSpeed. Check Options first. Leave off for matching virtual paths or custom API authentication. Applies to the whole network.', 'seoprostack'),
                 'reload'      => true,
             ),
         );
@@ -329,13 +329,23 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     }
 
     /**
-     * Match the path, never a query or referrer. RewriteRule is evaluated
-     * before its conditions, so ordinary page views incur no file lookup.
-     * Multisite rewrites a site's prefixed core and content URLs later.
+     * Match only root-relative asset directories: multisite may still map
+     * prefixed URLs to real files. A rule's path is tested before its conditions.
+     * Keep the REST list exact. These reads require a WordPress capability;
+     * pass any authentication hints to WordPress, never grant access here.
      *
      * @return string[]
      */
     public static function traffic_rules() {
+        $private = array(
+            'wp/v2/(plugins|settings)',
+            'wp-site-health/v1/directory-sizes',
+            'seoprostack/v1/brand-icons',
+            'seoproanalytics/v1/(stats|vitals|timeseries|breakdown|realtime|markers|changes|business-profiles|google-business|properties|clicks|search|opportunities|audit|links|indexation|backlinks|inspections|crawl-issues|crawl|coverage|content|change-sets|queue|loop|speed|crawlers|heatmap|page-summary)',
+            'wpvulnerability/v1/(core|plugins|themes|php|apache|nginx|mariadb|mysql|imagemagick|curl|memcached|redis|sqlite)',
+            'fluent-boards/v2/admin/feature-modules',
+            'fluentform/v1/report/(overview-chart|revenue-chart|completion-rate|form-stats|heatmap-data|country-heatmap|api-logs|top-performing-forms|subscriptions|payment-types|select-forms|net-revenue|submissions-analysis)',
+        );
         return array(
             '<IfModule mod_rewrite.c>',
             'RewriteEngine On',
@@ -343,6 +353,20 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
             'RewriteRule ^(?!([^/]+/)?wp-(admin|includes|content)/)[^/]+/(.*/)?(google-analytics\.com/(ga|analytics)\.js|googletagmanager\.com/gtm\.js|connect\.facebook\.net/[^/]+/fbevents\.js)/?$ - [F,L,NC]',
+            'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
+            'RewriteCond %{REQUEST_FILENAME} !-f',
+            'RewriteCond %{REQUEST_FILENAME} !-d',
+            'RewriteRule ^(wp-content/(plugins|themes)|wp-includes)/.+\.(js|mjs|css)\.map$ - [R=404,L,NC]',
+            'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
+            'RewriteCond %{QUERY_STRING} ^$',
+            'RewriteCond %{HTTP_COOKIE} ^$',
+            'RewriteCond %{HTTP:Authorization} ^$',
+            'RewriteCond %{HTTP:X-WP-Nonce} ^$',
+            'RewriteCond %{HTTP:X-API-Key} ^$',
+            'RewriteCond %{HTTP:X-HTTP-Method-Override} ^$',
+            'RewriteCond %{REQUEST_FILENAME} !-f',
+            'RewriteCond %{REQUEST_FILENAME} !-d',
+            'RewriteRule ^wp-json/(' . implode('|', $private) . ')/?$ - [F,L]',
             '</IfModule>',
         );
     }
@@ -623,6 +647,10 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             return null;
         }
         $block = $rules ? '# BEGIN ' . $marker . "\n" . implode("\n", $rules) . "\n# END " . $marker . "\n\n" : '';
+        // Let existing redirects and custom asset rewrites run first.
+        if ($block && self::TRAFFIC_MARKER === $marker && preg_match('/^# BEGIN WordPress\r?$/m', $cleaned, $match, PREG_OFFSET_CAPTURE)) {
+            return substr_replace($cleaned, $block, $match[0][1], 0);
+        }
         return $block . ltrim($cleaned, "\r\n");
     }
 

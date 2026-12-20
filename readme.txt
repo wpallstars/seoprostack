@@ -149,8 +149,8 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.235 =
-* Improved: Cache warming reports failures, retries and supports gradual sitemap fills.
+= Unreleased =
+* Faster: Block fake script requests skips missing maps and private API probes.
 
 Older: `changelog.txt`.
 
