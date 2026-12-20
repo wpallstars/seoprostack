@@ -33,7 +33,7 @@ final class SEOProStack_Keep_Cached_Requests {
     const ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8';
 
     /** Answers that mean the server refuses requests for now (bot protection, limits, maintenance). */
-    const REFUSED = array(403, 429, 503);
+    const REFUSED = array(403, 408, 429);
 
     /** Transients of refresh_if_unoptimised(): when the home page was last purged, and last found fine or checked. */
     const PURGED = 'seoprostack_kc_ucss_purged';
@@ -170,18 +170,64 @@ final class SEOProStack_Keep_Cached_Requests {
      * Whether the server refused any of these answers for now, so the
      * rest should wait: LiteSpeed's bot protection (403, and a plain 403
      * for a while after too many failed checks), a limit (429) or
-     * maintenance (503).
+     * maintenance (5xx), or no HTTP response at all.
      *
      * @param array[] $answers From open().
      * @return bool
      */
     public static function refused(array $answers) {
         foreach ($answers as $answer) {
-            if (in_array($answer['code'], self::REFUSED, true)) {
+            $code = $answer['code'];
+            if (!is_int($code) || !$code || $code >= 500 || in_array($code, self::REFUSED, true)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Count only explicit cache answers, not an ordinary 200 as a miss.
+     * A URL needs every requested copy. Keep only status codes, never an
+     * error message which could include a private address or credentials.
+     *
+     * @param array[] $answers From open().
+     * @param array   $stats   Fill totals so far.
+     * @return bool Whether every copy opened.
+     */
+    public static function count_answers(array $answers, array &$stats) {
+        $failure = '';
+        foreach ($answers as $answer) {
+            $code = $answer['code'];
+            if (!in_array($code, array(200, 201), true)) {
+                $failure = self::reason($code);
+                continue;
+            }
+            if (preg_match('/\b(hit|miss)\b/i', $answer['cache'], $match)) {
+                $key = strtolower($match[1]);
+                $stats[$key] = 1 + ($stats[$key] ?? 0);
+            }
+        }
+        if ('' !== $failure) {
+            $stats['failure'] = $failure;
+            $stats['failed']  = 1 + ($stats['failed'] ?? 0);
+            return false;
+        }
+        $stats['success'] = time();
+        return true;
+    }
+
+    /** A short, safe description for a failed page or check. */
+    public static function reason($code) {
+        if (is_int($code) && $code > 0) {
+            return 'HTTP ' . $code;
+        }
+        return preg_match('/^cURL error (\d+):/', (string) $code, $matches) ? 'cURL ' . $matches[1] : __('Connection failed', 'seoprostack');
+    }
+
+    /** A failed connection or TLS negotiation, not a slow page build. */
+    public static function disconnected($message) {
+        return (bool) preg_match('/^cURL error (7|35|60):/', (string) $message)
+            || (0 === strpos((string) $message, 'cURL error 28:') && (false !== stripos($message, 'connection timed out') || false !== stripos($message, 'failed to connect')));
     }
 
     /**
@@ -380,9 +426,7 @@ final class SEOProStack_Keep_Cached_Requests {
         if (is_wp_error($response)) {
             // WpOrg\Requests' message is "cURL error N: ...". 7: could not connect; 28 before
             // connecting: "Connection timed out after ..." or "Failed to connect to ... Timeout was reached".
-            $message = $response->get_error_message();
-            $forget  = 0 === strpos($message, 'cURL error 7:')
-                || (0 === strpos($message, 'cURL error 28:') && (false !== stripos($message, 'connection timed out') || false !== stripos($message, 'failed to connect')));
+            $forget = self::disconnected($response->get_error_message());
         } else {
             $forget = '' !== implode('', (array) wp_remote_retrieve_header($response, 'cf-ray'));
         }

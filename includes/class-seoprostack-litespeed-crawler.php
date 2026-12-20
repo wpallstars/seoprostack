@@ -67,6 +67,9 @@ final class SEOProStack_Litespeed_Crawler {
     /** SEO Pro Stack's own option: the server address last seen on a web request, and the one learned from it. */
     const LEARNED = 'seoprostack_origin_ip';
 
+    /** Only an address we wrote through LiteSpeed's API belongs to us. */
+    const MANAGED = 'seoprostack_managed_origin';
+
     /**
      * The crawler's state, found once per request.
      *
@@ -346,8 +349,8 @@ final class SEOProStack_Litespeed_Crawler {
      * @param string $address IPv4 address.
      * @return bool
      */
-    private static function reaches_server($address) {
-        if (!defined('CURLOPT_RESOLVE')) {
+    private static function reaches_server($address, $repair = false) {
+        if (!defined('CURLOPT_RESOLVE') || ($repair && 'https' !== wp_parse_url(home_url('/'), PHP_URL_SCHEME))) {
             return false;
         }
         $url  = home_url('/');
@@ -358,7 +361,12 @@ final class SEOProStack_Litespeed_Crawler {
         }
         $pinned = false;
         // The HTTP API has no option for this; its cURL handle does.
-        $resolve = function ($handle) use ($host, $port, $address, &$pinned) {
+        $resolve = function ($handle) use ($host, $port, $address, &$pinned, $repair) {
+            // A forward proxy would resolve the host itself, defeating the pin.
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- the HTTP API's own handle.
+            if ($repair && !curl_setopt($handle, CURLOPT_PROXY, '')) {
+                return;
+            }
             // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- the HTTP API's own handle, at its http_api_curl hook.
             $pinned = curl_setopt($handle, CURLOPT_RESOLVE, array($host . ':' . $port . ':' . $address));
         };
@@ -367,7 +375,7 @@ final class SEOProStack_Litespeed_Crawler {
             'timeout'     => 10, // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout -- an administrator's click on the fix, or a scheduled task's first request after the address changed; never a visitor's page; an uncached home page can take a few seconds.
             'redirection' => 0,
             // Core's filter for requests to the site itself, as its loopback test uses; the address is this server's.
-            'sslverify'   => apply_filters('https_local_ssl_verify', false), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own filter.
+            'sslverify'   => $repair || apply_filters('https_local_ssl_verify', false), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own filter.
         ));
         remove_action('http_api_curl', $resolve);
         // Without cURL (another transport) the request went by DNS, so it says nothing about the address.
@@ -378,7 +386,7 @@ final class SEOProStack_Litespeed_Crawler {
         // A header sent more than once comes back as a list.
         $server = strtolower(implode(' ', (array) wp_remote_retrieve_header($response, 'server')));
         $ray    = implode('', (array) wp_remote_retrieve_header($response, 'cf-ray'));
-        return $code >= 200 && $code < 500 && false !== strpos($server, 'litespeed') && '' === $ray;
+        return ($repair ? 200 === $code : $code >= 200 && $code < 500) && false !== strpos($server, 'litespeed') && '' === $ray;
     }
 
     /**
@@ -617,16 +625,50 @@ final class SEOProStack_Litespeed_Crawler {
      */
     private static function save_origin() {
         $address = self::state()['origin'];
-        if ('' === $address || SEOProStack_Litespeed::network_active() || !self::reaches_server($address)
+        return self::write_origin($address, '') ? 'server_ip' : 'server_ip_failed';
+    }
+
+    /** A manual change (including clearing the setting) ends our ownership. */
+    public static function unmanaged() {
+        delete_option(self::MANAGED);
+    }
+
+    /**
+     * Called only after a failed connection on this site's warming route.
+     * Never infer ownership from an old observation, DNS or an imported IP.
+     */
+    public static function recover() {
+        $old = SEOProStack_Litespeed::server_ip();
+        if ('' === $old || get_option(self::MANAGED) !== $old || (is_multisite() && ms_is_switched())) {
+            return false;
+        }
+        $seen = get_option(self::LEARNED, array());
+        $new  = (string) ($seen['seen'] ?? '');
+        return $old !== $new && self::write_origin($new, $old);
+    }
+
+    /** Save only after a direct check, then verify LiteSpeed's effective value. */
+    private static function write_origin($address, $old) {
+        if (!filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
+            || SEOProStack_Litespeed::network_active()
             || !class_exists('\LiteSpeed\Conf') || !is_callable(array('\LiteSpeed\Conf', 'cls'))) {
-            return 'server_ip_failed';
+            return false;
         }
         $conf = \LiteSpeed\Conf::cls();
-        if (!is_object($conf) || !is_callable(array($conf, 'update_confs'))) {
-            return 'server_ip_failed';
+        if (!is_object($conf) || !is_callable(array($conf, 'update_confs')) || !self::reaches_server($address, '' !== $old)) {
+            return false;
+        }
+        // The administrator may have changed it while the request ran.
+        wp_cache_delete(SEOProStack_Litespeed::PREFIX . 'server_ip', 'options');
+        if ($old !== SEOProStack_Litespeed::server_ip() || $old !== (string) SEOProStack_Litespeed::conf('server_ip', '')) {
+            return false;
         }
         $conf->update_confs(array('server_ip' => $address));
-        return 'server_ip';
+        if ($address !== SEOProStack_Litespeed::server_ip() || $address !== (string) SEOProStack_Litespeed::conf('server_ip', '')) {
+            return false;
+        }
+        update_option(self::MANAGED, $address, false);
+        return true;
     }
 
     /**

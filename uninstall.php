@@ -222,6 +222,7 @@ function seoprostack_uninstall_site() {
     $options[] = 'seoprostack_keep_pages_cached_queue';
     $options[] = 'seoprostack_keep_pages_cached_last';
     $options[] = 'seoprostack_keep_pages_cached_held';
+    $options[] = 'seoprostack_managed_origin';
     wp_unschedule_hook('seoprostack_keep_pages_cached');
     wp_unschedule_hook('seoprostack_keep_pages_cached_check');
     // Clear Cloudflare's copies of pages: purges waiting and the last

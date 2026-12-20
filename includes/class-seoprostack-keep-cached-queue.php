@@ -90,6 +90,7 @@ final class SEOProStack_Keep_Cached_Queue {
             'purges'  => (int) $queue['purges'],
             'opened'  => (int) $queue['opened'],
             'stops'   => (int) $queue['stops'],
+            'stats'   => (array) ($queue['stats'] ?? array()),
         );
     }
 
@@ -208,12 +209,18 @@ final class SEOProStack_Keep_Cached_Queue {
      * @param bool     $stopped Stopped early: refused, or a purge still waiting.
      * @param string   $refused The page the server refused, if any.
      */
-    public static function done(array $opened, $began, $stopped = false, $refused = '') {
+    public static function done(array $opened, $began, $stopped = false, $refused = '', array $stats = array(), array $skipped = array()) {
         $latest = self::get();
+        if (!$stats && $stopped) {
+            $stats = $latest['stats'];
+            $stats['failed']  = 1 + ($stats['failed'] ?? 0);
+            $stats['failure'] = __('Purge pending', 'seoprostack');
+        }
+        $latest['stats'] = $stats;
         $again  = array_keys(array_filter($latest['added'], static function ($time) use ($began) {
             return $time >= $began;
         }));
-        $latest['urls']    = array_values(array_diff($latest['urls'], array_diff($opened, $again)));
+        $latest['urls']    = array_values(array_diff($latest['urls'], array_diff(array_merge($opened, $skipped), $again)));
         if ('' !== $refused && in_array($refused, $latest['urls'], true)) {
             $latest['urls']   = array_values(array_diff($latest['urls'], array($refused)));
             $latest['urls'][] = $refused;
@@ -231,7 +238,7 @@ final class SEOProStack_Keep_Cached_Queue {
             return;
         }
         delete_option(self::OPTION);
-        update_option(self::LAST, array('time' => time(), 'opened' => $latest['opened'], 'stopped' => $gave_up), false);
+        self::record($stats, $latest['opened'], $gave_up);
         $crawl = $latest['crawl'] || ($gave_up && SEOProStack_Keep_Cached_Requests::litespeed_crawler());
         if ($crawl && class_exists('SEOProStack_Litespeed_Crawler')) {
             SEOProStack_Litespeed_Crawler::start();
@@ -240,6 +247,13 @@ final class SEOProStack_Keep_Cached_Queue {
             // As WP-Optimize's Purge button schedules it.
             wp_schedule_single_event(time() + 10, self::WPO_PRELOAD);
         }
+    }
+
+    /** Retain the previous success when an entire fill failed. */
+    public static function record(array $stats, $opened, $stopped) {
+        $last = get_option(self::LAST, array());
+        $stats['success'] = $stats['success'] ?? ($last['success'] ?? 0);
+        update_option(self::LAST, array('time' => time(), 'opened' => $opened, 'stopped' => $stopped) + $stats, false);
     }
 
     /**
