@@ -90,6 +90,8 @@ final class SEOProStack_Keep_Cached_Queue {
             'purges'  => (int) $queue['purges'],
             'opened'  => (int) $queue['opened'],
             'stops'   => (int) $queue['stops'],
+            'stats'   => (array) ($queue['stats'] ?? array()),
+            'map'     => (array) ($queue['map'] ?? array()),
         );
     }
 
@@ -119,6 +121,9 @@ final class SEOProStack_Keep_Cached_Queue {
     public static function fill_later($network, $preload = false) {
         $queue            = self::get();
         $queue['full']    = true;
+        $queue['map']     = array();
+        // A new purge or a repaired origin needs a fresh retry budget.
+        $queue['stops']   = 0;
         $queue['network'] = $queue['network'] || $network;
         $queue['preload'] = $queue['preload'] || $preload;
         if ($network) {
@@ -184,8 +189,47 @@ final class SEOProStack_Keep_Cached_Queue {
         $latest['crawl'] = $latest['crawl'] || SEOProStack_Keep_Cached_Requests::litespeed_crawler();
         if ($latest['purges'] === $queue['purges']) {
             $latest = array_merge($latest, array('full' => !$planned['done'], 'network' => !$planned['done'], 'site' => $planned['site'], 'round' => $planned['round'], 'since' => $planned['done'] ? 0 : $latest['since']));
+            if ($planned['done'] && 'comprehensive' === SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH)) {
+                $latest['full'] = true;
+                $latest['map']  = array('offset' => 0);
+            }
         }
         update_option(self::OPTION, $latest, false);
+        return $latest;
+    }
+
+    /** A network fill already covers this child's priority pages. */
+    public static function sitemap_later() {
+        $queue = self::get();
+        if (!$queue['full'] || $queue['map']) {
+            ++$queue['purges'];
+            $queue['full'] = true;
+            $queue['map']  = array('offset' => 0);
+            self::save($queue, self::DELAY, false);
+        }
+    }
+
+    /** Read at most one bounded sitemap slice, only when the queue has drained. */
+    public static function sitemap(array $queue) {
+        require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-keep-cached-sitemap.php';
+        $slice  = SEOProStack_Keep_Cached_Sitemap::next($queue['map']);
+        $latest = self::get();
+        if ($latest['purges'] !== $queue['purges'] || $latest['map'] !== $queue['map']) {
+            return $latest;
+        }
+        if (null === $slice) {
+            $latest['error'] = true;
+            $latest['stats']['failed']  = 1 + ($latest['stats']['failed'] ?? 0);
+            $latest['stats']['failure'] = __('Could not read the site’s XML sitemap', 'seoprostack');
+            return $latest;
+        }
+        $urls = self::merge($latest['urls'], $slice['urls']);
+        if (count($urls) <= SEOProStack_Keep_Cached_Pages::MAX) {
+            $latest['urls'] = $urls;
+            $latest['map']  = $slice['map'];
+            $latest['full'] = (bool) $slice['map'];
+            update_option(self::OPTION, $latest, false);
+        }
         return $latest;
     }
 
@@ -208,16 +252,15 @@ final class SEOProStack_Keep_Cached_Queue {
      * @param bool     $stopped Stopped early: refused, or a purge still waiting.
      * @param string   $refused The page the server refused, if any.
      */
-    public static function done(array $opened, $began, $stopped = false, $refused = '') {
+    public static function done(array $opened, $began, $stopped = false, $refused = '', array $stats = array(), array $skipped = array()) {
         $latest = self::get();
-        $again  = array_keys(array_filter($latest['added'], static function ($time) use ($began) {
-            return $time >= $began;
-        }));
-        $latest['urls']    = array_values(array_diff($latest['urls'], array_diff($opened, $again)));
-        if ('' !== $refused && in_array($refused, $latest['urls'], true)) {
-            $latest['urls']   = array_values(array_diff($latest['urls'], array($refused)));
-            $latest['urls'][] = $refused;
+        if (!$stats && $stopped) {
+            $stats = $latest['stats'];
+            $stats['failed']  = 1 + ($stats['failed'] ?? 0);
+            $stats['failure'] = __('Purge pending', 'seoprostack');
         }
+        $latest['stats'] = $stats;
+        $latest['urls']  = self::remaining($latest, array_merge($opened, $skipped), $began, $refused);
         $latest['blogs']   = array_intersect_key($latest['blogs'], array_flip($latest['urls']));
         $latest['opened'] += count($opened);
         $stops             = 0;
@@ -231,7 +274,25 @@ final class SEOProStack_Keep_Cached_Queue {
             return;
         }
         delete_option(self::OPTION);
-        update_option(self::LAST, array('time' => time(), 'opened' => $latest['opened'], 'stopped' => $gave_up), false);
+        self::record($stats, $latest['opened'], $gave_up);
+        self::start_preload($latest, $gave_up);
+    }
+
+    /** Retain concurrent saves and move a temporary failure to the back. */
+    private static function remaining(array $queue, array $processed, $began, $refused) {
+        $again = array_keys(array_filter($queue['added'], static function ($time) use ($began) {
+            return $time >= $began;
+        }));
+        $urls = array_diff($queue['urls'], array_diff($processed, $again));
+        if ('' !== $refused && in_array($refused, $urls, true)) {
+            $urls   = array_diff($urls, array($refused));
+            $urls[] = $refused;
+        }
+        return array_values($urls);
+    }
+
+    /** Hand off to an already configured crawler after our own requests. */
+    private static function start_preload(array $latest, $gave_up) {
         $crawl = $latest['crawl'] || ($gave_up && SEOProStack_Keep_Cached_Requests::litespeed_crawler());
         if ($crawl && class_exists('SEOProStack_Litespeed_Crawler')) {
             SEOProStack_Litespeed_Crawler::start();
@@ -240,6 +301,13 @@ final class SEOProStack_Keep_Cached_Queue {
             // As WP-Optimize's Purge button schedules it.
             wp_schedule_single_event(time() + 10, self::WPO_PRELOAD);
         }
+    }
+
+    /** Retain the previous success when an entire fill failed. */
+    public static function record(array $stats, $opened, $stopped) {
+        $last = get_option(self::LAST, array());
+        $stats['success'] = $stats['success'] ?? ($last['success'] ?? 0);
+        update_option(self::LAST, array('time' => time(), 'opened' => $opened, 'stopped' => $stopped) + $stats, false);
     }
 
     /**

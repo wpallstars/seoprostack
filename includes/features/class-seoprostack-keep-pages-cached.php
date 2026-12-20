@@ -84,6 +84,7 @@ require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-keep-cached-queue.php
 class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
 
     const KEY = 'keep_pages_cached';
+    const DEPTH = 'keep_cached_depth';
 
     /** Seconds after a post is saved. */
     const POST_DELAY = 60;
@@ -147,7 +148,20 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
                 'default'     => true,
                 'tab'         => 'speed',
                 'label'       => __('Keep pages cached', 'seoprostack'),
-                'description' => __('After the page cache is emptied (updates, Purge All, menu or Customizer changes) or a post is published, open the site’s pages in the background, one at a time, so visitors get cached pages again within minutes instead of waiting for each page to be built: the home page, the header menu’s pages, the footer menu’s, the home page’s other links, then the rest of the site. Where LiteSpeed Cache’s crawler or WP-Optimize’s preload is on, it is started for the rest of the site after them. With LiteSpeed Cache, the home page is also checked every five minutes, so a cache emptied from outside the site (another site on the same hosting account, the host’s panel) is filled again too.', 'seoprostack'),
+                'description' => __('After a purge or a post change, open pages in the background, one at a time. With LiteSpeed Cache, check every five minutes for a cache emptied outside WordPress too.', 'seoprostack'),
+            ),
+            self::DEPTH => array(
+                'type'        => 'select',
+                'default'     => 'auto',
+                'parent'      => self::KEY,
+                'label'       => __('Warming depth', 'seoprostack'),
+                'description' => __('Automatic limits review sites and sites with a separate crawler. Essential opens the home page, menus, footer, home page links and translations. Standard adds recent public pages up to 1,000 URLs in total. Comprehensive follows the main pages with the site’s XML sitemap in batches. This does not change search visibility.', 'seoprostack'),
+                'options'     => array(
+                    'auto'          => __('Automatic', 'seoprostack'),
+                    'essential'     => __('Essential', 'seoprostack'),
+                    'standard'      => __('Standard', 'seoprostack'),
+                    'comprehensive' => __('Comprehensive', 'seoprostack'),
+                ),
             ),
         );
     }
@@ -159,6 +173,11 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
         add_action(SEOProStack_Keep_Cached_Queue::HOOK, array(__CLASS__, 'run'));
         add_action(self::CHECK, array(__CLASS__, 'check'));
         add_action('seoprostack_setting_saved', array(__CLASS__, 'setting_saved'), 10, 1);
+        add_action('seoprostack_setting_panel', array(__CLASS__, 'panel'));
+        if (class_exists('SEOProStack_Litespeed_Crawler')) {
+            add_action('update_option_litespeed.conf.server_ip', array('SEOProStack_Litespeed_Crawler', 'unmanaged'));
+            add_action('delete_option_litespeed.conf.server_ip', array('SEOProStack_Litespeed_Crawler', 'unmanaged'));
+        }
         $cli = defined('WP_CLI') && WP_CLI;
         if ($cli) {
             require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-keep-cached-cli.php';
@@ -188,6 +207,59 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
      */
     public static function page_cache() {
         return SEOProStack_Keep_Cached_Requests::page_cache();
+    }
+
+    /** Read-only, for the site settings panel and WP-CLI. */
+    public static function status() {
+        $queue = SEOProStack_Keep_Cached_Queue::get();
+        $last  = (array) get_option(SEOProStack_Keep_Cached_Queue::LAST, array());
+        $check = (array) get_option(self::HELD, array());
+        $busy  = $queue['full'] || $queue['urls'];
+        $lines = self::results($queue, $last, $busy);
+        if (!self::enabled() || !self::page_cache()) {
+            array_unshift($lines, __('Automatic warming is inactive.', 'seoprostack'));
+        }
+        if ($busy) {
+            /* translators: %d: pages in the current queue. */
+            $lines[] = sprintf(__('Fill in progress. Pages queued: %d.', 'seoprostack'), count($queue['urls']));
+        } elseif (!empty($last['stopped'])) {
+            $lines[] = __('The fill stopped before it finished.', 'seoprostack');
+        }
+        if (!empty($check['failure'])) {
+            /* translators: %s: HTTP status or connection error code. */
+            $lines[] = sprintf(__('Home page check failed: %s. Check Server IP in LiteSpeed Cache → General after a move.', 'seoprostack'), $check['failure']);
+        }
+        return implode(' ', $lines);
+    }
+
+    /** Show current counters during a fill and the last completed counters otherwise. */
+    private static function results(array $queue, array $last, $busy) {
+        $stats = $busy ? $queue['stats'] : $last;
+        $time  = max((int) ($stats['success'] ?? 0), (int) ($last['success'] ?? 0));
+        $lines = array();
+        $lines[] = $time ? sprintf(
+            /* translators: %s: local date and time. */
+            __('Last successful page request: %s.', 'seoprostack'), wp_date('Y-m-d H:i:s', $time)
+        ) : __('No successful page request recorded yet.', 'seoprostack');
+        if ($busy || $last) {
+            $lines[] = sprintf(
+                /* translators: 1: pages opened, 2: failed attempts, 3: cache hits, 4: cache misses. */
+                __('Pages opened: %1$d. Failed attempts: %2$d. Warming requests with a cache result: %3$d hits, %4$d misses.', 'seoprostack'),
+                $busy ? $queue['opened'] : ($last['opened'] ?? 0), $stats['failed'] ?? 0, $stats['hit'] ?? 0, $stats['miss'] ?? 0
+            );
+        }
+        if (!empty($stats['failure'])) {
+            /* translators: %s: HTTP status or connection error code. */
+            $lines[] = sprintf(__('Last failure: %s.', 'seoprostack'), $stats['failure']);
+        }
+        return $lines;
+    }
+
+    /** Site-specific results, never a network-wide hit rate. */
+    public static function panel($key) {
+        if (self::KEY === $key) {
+            echo '<p class="sps-panel-note">' . esc_html(self::status()) . '</p>';
+        }
     }
 
     /**
@@ -285,10 +357,20 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
         if ($queue['urls'] || $queue['full']) {
             return;
         }
+        $last = (array) get_option(self::HELD, array());
         $held = self::look();
-        $last = get_option(self::HELD, array());
-        $was  = is_array($last) && isset($last['held']) ? (bool) $last['held'] : null;
-        if (null === $held || $held === $was) {
+        if (null === $held) {
+            return;
+        }
+        if (!empty($last['failure'])) {
+            update_option(self::HELD, array('held' => $held, 'since' => time()), false);
+            if (!empty($last['disconnected'])) {
+                SEOProStack_Keep_Cached_Queue::fill_later(is_multisite());
+                return;
+            }
+        }
+        $was = isset($last['held']) ? (bool) $last['held'] : null;
+        if ($held === $was) {
             // Used CSS lost on the cached home page (GitHub issue #1603): purged once, never in a loop.
             SEOProStack_Keep_Cached_Requests::refresh_if_unoptimised();
             return;
@@ -318,8 +400,8 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             $held = self::look();
         }
         $last = get_option(self::HELD, array());
-        if (true === $held && !(is_array($last) && !empty($last['held']))) {
-            update_option(self::HELD, array('held' => true, 'since' => time()), false);
+        if (null !== $held && (!empty($last['failure']) || (true === $held && empty($last['held'])))) {
+            update_option(self::HELD, array('held' => $held, 'since' => time()), false);
         }
         // After the fill, also check the cached home page carries Used CSS (GitHub issue #1603).
         SEOProStack_Keep_Cached_Requests::refresh_if_unoptimised(true);
@@ -340,7 +422,27 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             return $held;
         }
         $answers = SEOProStack_Keep_Cached_Requests::open(home_url('/'), false);
-        return self::held($answers[0]);
+        $held    = self::held($answers[0]);
+        if (null === $held) {
+            $code = $answers[0]['code'];
+            $last = (array) get_option(self::HELD, array());
+            $last['failure']      = SEOProStack_Keep_Cached_Requests::reason($code);
+            $last['disconnected'] = !is_int($code) || !$code;
+            update_option(self::HELD, $last, false);
+            self::repair($code);
+        }
+        return $held;
+    }
+
+    /** Repair a proven broken managed pin only on this site's own route. */
+    private static function repair($code, $blog = 0) {
+        if ($blog && get_current_blog_id() !== $blog) {
+            return;
+        }
+        if (SEOProStack_Keep_Cached_Requests::disconnected($code) && 'litespeed' === self::page_cache()
+            && class_exists('SEOProStack_Litespeed_Crawler') && SEOProStack_Litespeed_Crawler::recover()) {
+            SEOProStack_Keep_Cached_Queue::fill_later(is_multisite() && is_main_site());
+        }
     }
 
     /**
@@ -574,33 +676,57 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             return;
         }
         $queue = SEOProStack_Keep_Cached_Queue::get();
-        if ($queue['full'] && count($queue['urls']) < SEOProStack_Keep_Cached_Pages::MAX) {
+        if ($queue['map'] && !$queue['urls']) {
+            $queue = SEOProStack_Keep_Cached_Queue::sitemap($queue);
+            if (isset($queue['error'])) {
+                SEOProStack_Keep_Cached_Queue::done(array(), (int) floor($start), true, '', $queue['stats']);
+                return;
+            }
+            if (microtime(true) - $start > self::slow()) {
+                SEOProStack_Keep_Cached_Queue::done(array(), (int) floor($start), false, '', $queue['stats']);
+                return;
+            }
+        } elseif ($queue['full'] && !$queue['map'] && count($queue['urls']) < SEOProStack_Keep_Cached_Pages::MAX) {
             $queue = SEOProStack_Keep_Cached_Queue::plan($queue, $start, $budget);
         }
+        $opened = self::open_batch($queue, $start, $budget);
+        $left   = SEOProStack_Keep_Cached_Queue::get();
+        if ($opened && !$left['urls'] && !$left['full']) {
+            self::hold();
+        }
+    }
+
+    /** Open the planned pages. Only a fill with some success can prime the check. */
+    private static function open_batch(array $queue, $start, $budget) {
         $mobile  = SEOProStack_Keep_Cached_Requests::mobile_copy();
         $slow    = self::slow();
         $opened  = array();
+        $skipped = array();
+        $stats   = $queue['stats'];
         $refused = '';
-        foreach ($queue['urls'] as $url) {
-            if ($opened && !self::more_time($start, $budget)) {
+        foreach ($queue['urls'] as $index => $url) {
+            if ($index && !self::more_time($start, $budget)) {
                 break;
             }
             $began   = microtime(true);
-            $answers = SEOProStack_Keep_Cached_Requests::open($url, $mobile, isset($queue['blogs'][$url]) ? $queue['blogs'][$url] : 0);
-            if (SEOProStack_Keep_Cached_Requests::refused($answers)) {
+            $blog    = $queue['blogs'][$url] ?? 0;
+            $answers = SEOProStack_Keep_Cached_Requests::open($url, $mobile, $blog);
+            if (SEOProStack_Keep_Cached_Requests::count_answers($answers, $stats)) {
+                $opened[] = $url;
+            } elseif (SEOProStack_Keep_Cached_Requests::refused($answers)) {
+                self::repair($answers[0]['code'], $blog);
                 $refused = $url;
                 break;
+            } else {
+                // A redirect or a missing page will not improve by retrying.
+                $skipped[] = $url;
             }
-            $opened[] = $url;
             // Per request: a phone copy doubles the requests, not the build time.
             if ((microtime(true) - $began) / max(1, count($answers)) > $slow) {
                 break;
             }
         }
-        SEOProStack_Keep_Cached_Queue::done($opened, (int) floor($start), '' !== $refused, $refused);
-        $left = SEOProStack_Keep_Cached_Queue::get();
-        if ($opened && '' === $refused && !$left['urls'] && !$left['full']) {
-            self::hold();
-        }
+        SEOProStack_Keep_Cached_Queue::done($opened, (int) floor($start), '' !== $refused, $refused, $stats, $skipped);
+        return '' === $refused && $queue['opened'] + count($opened) > 0;
     }
 }

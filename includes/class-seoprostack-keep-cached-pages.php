@@ -63,11 +63,13 @@ final class SEOProStack_Keep_Cached_Pages {
      * @param bool $network Every site of the network.
      * @return string[]
      */
-    public static function to_open($network) {
+    public static function to_open($network, &$blogs = array()) {
         if ($network && is_multisite()) {
-            $first = self::network(0, 0, 0, 0, 1)['urls'];
+            $first  = self::network(0, 0, 0, 0, 1);
+            $second = self::network(0, 0, 0, 0, 2);
+            $blogs  = $first['blogs'] + $second['blogs'];
             // Nothing is queued here: each round may list up to MAX, so a site with many languages is not left out.
-            return array_merge($first, self::network(0, 0, 0, 0, 2)['urls']);
+            return array_merge($first['urls'], $second['urls']);
         }
         return self::of_site(self::MAIN_MAX, self::site_max(), true);
     }
@@ -84,8 +86,14 @@ final class SEOProStack_Keep_Cached_Pages {
      * @return int
      */
     private static function site_max() {
+        $depth = SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH);
+        if ('essential' === $depth || 'comprehensive' === $depth) {
+            return 0;
+        }
         $max = SEOProStack_Keep_Cached_Requests::covered() ? self::COVERED_MAX : self::MAX;
-        if ('0' === (string) get_option('blog_public')) {
+        if ('standard' === $depth) {
+            $max = self::MAX;
+        } elseif ('0' === (string) get_option('blog_public')) {
             $max = 0;
         }
         /**
@@ -419,8 +427,8 @@ final class SEOProStack_Keep_Cached_Pages {
             if ($closer) {
                 continue;
             }
-            if ('' === $region && ('HEADER' === $tag || 'FOOTER' === $tag) && self::site_part($tags)) {
-                $part   = 'HEADER' === $tag ? 'header' : 'footer';
+            if ('' === $region && in_array($tag, array('HEADER', 'FOOTER'), true) && self::site_part($tags)) {
+                $part   = strtolower($tag);
                 $region = $tag;
                 $depth  = 1;
             } elseif ('A' === $tag) {
@@ -479,7 +487,7 @@ final class SEOProStack_Keep_Cached_Pages {
             if (!$id) {
                 return self::network_end($urls, $blogs, $round);
             }
-            $more = self::network_site($id, $round);
+            $more = self::network_site($id, $round, (bool) $start);
             if (count($urls) + count($more) > self::MAX - $waiting) {
                 // Translations can make a site's list longer than $most: plan it whole once the queue
                 // has room (of_site() keeps it within MAX, so an empty queue always has), never cut.
@@ -508,18 +516,32 @@ final class SEOProStack_Keep_Cached_Pages {
      * @param int $round 1 (home page and first header links) or 2 (the rest).
      * @return string[]
      */
-    private static function network_site($id, $round) {
+    private static function network_site($id, $round, $scheduled) {
         $urls = array();
+        $own  = get_current_blog_id() === $id;
         switch_to_blog($id);
         self::rewrite_init();
         if (self::fills_here()) {
-            $first = self::of_site(self::NETWORK_MAIN_MAX, self::NETWORK_MAIN_MAX, false);
-            // A site hidden from search engines: its main pages only, as site_max().
-            $more  = '0' === (string) get_option('blog_public') ? 0 : self::NETWORK_MORE_MAX;
-            $urls  = 1 === $round ? $first : array_values(array_diff(self::of_site(self::MAIN_MAX, $more, true), $first));
+            $depth = SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH);
+            $urls  = self::network_round($depth, $round);
+            if ($scheduled && !$own && 2 === $round && 'comprehensive' === $depth) {
+                // Each child reads its own sitemap in its own cron context.
+                SEOProStack_Keep_Cached_Queue::sitemap_later();
+            }
         }
         restore_current_blog();
         return $urls;
+    }
+
+    /** Preserve the smaller automatic network limits, even on large sites. */
+    private static function network_round($depth, $round) {
+        $recent = in_array($depth, array('auto', 'standard'), true);
+        $first  = self::of_site(self::NETWORK_MAIN_MAX, $recent ? self::NETWORK_MAIN_MAX : 0, false);
+        if (1 === $round) {
+            return $first;
+        }
+        $more = 'auto' === $depth ? ('0' === (string) get_option('blog_public') ? 0 : self::NETWORK_MORE_MAX) : self::site_max();
+        return array_values(array_diff(self::of_site(self::MAIN_MAX, $more, true), $first));
     }
 
     /**
