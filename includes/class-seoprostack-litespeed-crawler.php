@@ -353,6 +353,15 @@ final class SEOProStack_Litespeed_Crawler {
         if (!defined('CURLOPT_RESOLVE') || ($repair && 'https' !== wp_parse_url(home_url('/'), PHP_URL_SCHEME))) {
             return false;
         }
+        $response = self::direct_head($address, $repair);
+        if (!$response || is_wp_error($response)) {
+            return false;
+        }
+        return self::origin_answer($response, $repair);
+    }
+
+    /** Only a cURL request with the address pinned proves anything about that address. */
+    private static function direct_head($address, $repair) {
         $url  = home_url('/');
         $host = (string) wp_parse_url($url, PHP_URL_HOST);
         $port = (int) wp_parse_url($url, PHP_URL_PORT);
@@ -378,10 +387,11 @@ final class SEOProStack_Litespeed_Crawler {
             'sslverify'   => $repair || apply_filters('https_local_ssl_verify', false), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own filter.
         ));
         remove_action('http_api_curl', $resolve);
-        // Without cURL (another transport) the request went by DNS, so it says nothing about the address.
-        if (!$pinned || is_wp_error($response)) {
-            return false;
-        }
+        return $pinned ? $response : null;
+    }
+
+    /** Automatic repairs require a successful page, not a redirect or challenge. */
+    private static function origin_answer(array $response, $repair) {
         $code   = (int) wp_remote_retrieve_response_code($response);
         // A header sent more than once comes back as a list.
         $server = strtolower(implode(' ', (array) wp_remote_retrieve_header($response, 'server')));
@@ -651,7 +661,7 @@ final class SEOProStack_Litespeed_Crawler {
     private static function write_origin($address, $old) {
         if (!filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
             || SEOProStack_Litespeed::network_active()
-            || !class_exists('\LiteSpeed\Conf') || !is_callable(array('\LiteSpeed\Conf', 'cls'))) {
+            || !is_callable(array('\LiteSpeed\Conf', 'cls'))) {
             return false;
         }
         $conf = \LiteSpeed\Conf::cls();
@@ -660,15 +670,20 @@ final class SEOProStack_Litespeed_Crawler {
         }
         // The administrator may have changed it while the request ran.
         wp_cache_delete(SEOProStack_Litespeed::PREFIX . 'server_ip', 'options');
-        if ($old !== SEOProStack_Litespeed::server_ip() || $old !== (string) SEOProStack_Litespeed::conf('server_ip', '')) {
+        if (!self::matches_origin($old)) {
             return false;
         }
         $conf->update_confs(array('server_ip' => $address));
-        if ($address !== SEOProStack_Litespeed::server_ip() || $address !== (string) SEOProStack_Litespeed::conf('server_ip', '')) {
+        if (!self::matches_origin($address)) {
             return false;
         }
         update_option(self::MANAGED, $address, false);
         return true;
+    }
+
+    /** A filtered override must not differ from the stored configuration. */
+    private static function matches_origin($address) {
+        return $address === SEOProStack_Litespeed::server_ip() && $address === (string) SEOProStack_Litespeed::conf('server_ip', '');
     }
 
     /**

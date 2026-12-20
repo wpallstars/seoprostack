@@ -523,9 +523,7 @@ final class SEOProStack_Keep_Cached_Pages {
         self::rewrite_init();
         if (self::fills_here()) {
             $depth = SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH);
-            $more  = 'auto' === $depth ? ('0' === (string) get_option('blog_public') ? 0 : self::NETWORK_MORE_MAX) : self::site_max();
-            $first = self::of_site(self::NETWORK_MAIN_MAX, 'auto' === $depth || 'standard' === $depth ? self::NETWORK_MAIN_MAX : 0, false);
-            $urls  = 1 === $round ? $first : array_values(array_diff(self::of_site(self::MAIN_MAX, $more, true), $first));
+            $urls  = self::network_round($depth, $round);
             if ($scheduled && !$own && 2 === $round && 'comprehensive' === $depth) {
                 // Each child reads its own sitemap in its own cron context.
                 SEOProStack_Keep_Cached_Queue::sitemap_later();
@@ -533,6 +531,17 @@ final class SEOProStack_Keep_Cached_Pages {
         }
         restore_current_blog();
         return $urls;
+    }
+
+    /** Preserve the smaller automatic network limits, even on large sites. */
+    private static function network_round($depth, $round) {
+        $recent = in_array($depth, array('auto', 'standard'), true);
+        $first  = self::of_site(self::NETWORK_MAIN_MAX, $recent ? self::NETWORK_MAIN_MAX : 0, false);
+        if (1 === $round) {
+            return $first;
+        }
+        $more = 'auto' === $depth ? ('0' === (string) get_option('blog_public') ? 0 : self::NETWORK_MORE_MAX) : self::site_max();
+        return array_values(array_diff(self::of_site(self::MAIN_MAX, $more, true), $first));
     }
 
     /**

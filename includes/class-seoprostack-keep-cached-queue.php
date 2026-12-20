@@ -260,14 +260,7 @@ final class SEOProStack_Keep_Cached_Queue {
             $stats['failure'] = __('Purge pending', 'seoprostack');
         }
         $latest['stats'] = $stats;
-        $again  = array_keys(array_filter($latest['added'], static function ($time) use ($began) {
-            return $time >= $began;
-        }));
-        $latest['urls']    = array_values(array_diff($latest['urls'], array_diff(array_merge($opened, $skipped), $again)));
-        if ('' !== $refused && in_array($refused, $latest['urls'], true)) {
-            $latest['urls']   = array_values(array_diff($latest['urls'], array($refused)));
-            $latest['urls'][] = $refused;
-        }
+        $latest['urls']  = self::remaining($latest, array_merge($opened, $skipped), $began, $refused);
         $latest['blogs']   = array_intersect_key($latest['blogs'], array_flip($latest['urls']));
         $latest['opened'] += count($opened);
         $stops             = 0;
@@ -283,6 +276,19 @@ final class SEOProStack_Keep_Cached_Queue {
         delete_option(self::OPTION);
         self::record($stats, $latest['opened'], $gave_up);
         self::start_preload($latest, $gave_up);
+    }
+
+    /** Retain concurrent saves and move a temporary failure to the back. */
+    private static function remaining(array $queue, array $processed, $began, $refused) {
+        $again = array_keys(array_filter($queue['added'], static function ($time) use ($began) {
+            return $time >= $began;
+        }));
+        $urls = array_diff($queue['urls'], array_diff($processed, $again));
+        if ('' !== $refused && in_array($refused, $urls, true)) {
+            $urls   = array_diff($urls, array($refused));
+            $urls[] = $refused;
+        }
+        return array_values($urls);
     }
 
     /** Hand off to an already configured crawler after our own requests. */

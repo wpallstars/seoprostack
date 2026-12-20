@@ -116,6 +116,12 @@ final class SEOProStack_Keep_Cached_CLI {
         if (!empty($stats['failed'])) {
             WP_CLI::error(sprintf('%d pages opened, %d failed. Last failure: %s. Use --queue for background retries.', $count, $stats['failed'], $stats['failure']));
         }
+        self::start_crawler($network);
+        WP_CLI::success(sprintf('%d pages opened.', $count));
+    }
+
+    /** A manual network fill must not start just one site's crawler. */
+    private static function start_crawler($network) {
         if (!$network && SEOProStack_Keep_Cached_Requests::litespeed_crawler() && class_exists('SEOProStack_Litespeed_Crawler')) {
             if (SEOProStack_Litespeed_Crawler::start()) {
                 WP_CLI::log('LiteSpeed Cache crawler started.');
@@ -123,6 +129,5 @@ final class SEOProStack_Keep_Cached_CLI {
                 WP_CLI::warning('LiteSpeed Cache crawler not started: LiteSpeed Cache is not loaded in this run.');
             }
         }
-        WP_CLI::success(sprintf('%d pages opened.', $count));
     }
 }

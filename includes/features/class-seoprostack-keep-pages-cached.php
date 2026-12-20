@@ -215,12 +215,28 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
         $last  = (array) get_option(SEOProStack_Keep_Cached_Queue::LAST, array());
         $check = (array) get_option(self::HELD, array());
         $busy  = $queue['full'] || $queue['urls'];
+        $lines = self::results($queue, $last, $busy);
+        if (!self::enabled() || !self::page_cache()) {
+            array_unshift($lines, __('Automatic warming is inactive.', 'seoprostack'));
+        }
+        if ($busy) {
+            /* translators: %d: pages in the current queue. */
+            $lines[] = sprintf(__('Fill in progress. Pages queued: %d.', 'seoprostack'), count($queue['urls']));
+        } elseif (!empty($last['stopped'])) {
+            $lines[] = __('The fill stopped before it finished.', 'seoprostack');
+        }
+        if (!empty($check['failure'])) {
+            /* translators: %s: HTTP status or connection error code. */
+            $lines[] = sprintf(__('Home page check failed: %s. Check Server IP in LiteSpeed Cache → General after a move.', 'seoprostack'), $check['failure']);
+        }
+        return implode(' ', $lines);
+    }
+
+    /** Show current counters during a fill and the last completed counters otherwise. */
+    private static function results(array $queue, array $last, $busy) {
         $stats = $busy ? $queue['stats'] : $last;
         $time  = max((int) ($stats['success'] ?? 0), (int) ($last['success'] ?? 0));
         $lines = array();
-        if (!self::enabled() || !self::page_cache()) {
-            $lines[] = __('Automatic warming is inactive.', 'seoprostack');
-        }
         $lines[] = $time ? sprintf(
             /* translators: %s: local date and time. */
             __('Last successful page request: %s.', 'seoprostack'), wp_date('Y-m-d H:i:s', $time)
@@ -236,17 +252,7 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             /* translators: %s: HTTP status or connection error code. */
             $lines[] = sprintf(__('Last failure: %s.', 'seoprostack'), $stats['failure']);
         }
-        if ($busy) {
-            /* translators: %d: pages in the current queue. */
-            $lines[] = sprintf(__('Fill in progress. Pages queued: %d.', 'seoprostack'), count($queue['urls']));
-        } elseif (!empty($last['stopped'])) {
-            $lines[] = __('The fill stopped before it finished.', 'seoprostack');
-        }
-        if (!empty($check['failure'])) {
-            /* translators: %s: HTTP status or connection error code. */
-            $lines[] = sprintf(__('Home page check failed: %s. Check Server IP in LiteSpeed Cache → General after a move.', 'seoprostack'), $check['failure']);
-        }
-        return implode(' ', $lines);
+        return $lines;
     }
 
     /** Site-specific results, never a network-wide hit rate. */
@@ -429,7 +435,10 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
     }
 
     /** Repair a proven broken managed pin only on this site's own route. */
-    private static function repair($code) {
+    private static function repair($code, $blog = 0) {
+        if ($blog && get_current_blog_id() !== $blog) {
+            return;
+        }
         if (SEOProStack_Keep_Cached_Requests::disconnected($code) && 'litespeed' === self::page_cache()
             && class_exists('SEOProStack_Litespeed_Crawler') && SEOProStack_Litespeed_Crawler::recover()) {
             SEOProStack_Keep_Cached_Queue::fill_later(is_multisite() && is_main_site());
@@ -695,8 +704,8 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
         $skipped = array();
         $stats   = $queue['stats'];
         $refused = '';
-        foreach ($queue['urls'] as $url) {
-            if (($opened || $skipped) && !self::more_time($start, $budget)) {
+        foreach ($queue['urls'] as $index => $url) {
+            if ($index && !self::more_time($start, $budget)) {
                 break;
             }
             $began   = microtime(true);
@@ -705,9 +714,7 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             if (SEOProStack_Keep_Cached_Requests::count_answers($answers, $stats)) {
                 $opened[] = $url;
             } elseif (SEOProStack_Keep_Cached_Requests::refused($answers)) {
-                if (!$blog || get_current_blog_id() === $blog) {
-                    self::repair($answers[0]['code']);
-                }
+                self::repair($answers[0]['code'], $blog);
                 $refused = $url;
                 break;
             } else {
@@ -720,6 +727,6 @@ class SEOProStack_Keep_Pages_Cached extends SEOProStack_Feature {
             }
         }
         SEOProStack_Keep_Cached_Queue::done($opened, (int) floor($start), '' !== $refused, $refused, $stats, $skipped);
-        return '' === $refused && ($opened || $queue['opened']);
+        return '' === $refused && $queue['opened'] + count($opened) > 0;
     }
 }

@@ -324,6 +324,31 @@ final class SEOProStack_Keep_Cached_Requests {
         }
     }
 
+    /** Read one local sitemap through the warming route without following redirects. */
+    public static function sitemap_xml($url, $limit) {
+        $resolve = self::resolver($url);
+        if ($resolve) {
+            add_action('http_api_curl', $resolve);
+        }
+        try {
+            $response = wp_remote_get($url, array(
+                'timeout'             => 10, // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout -- one sitemap in a background batch.
+                'redirection'         => 0,
+                'limit_response_size' => $limit + 1,
+                'user-agent'          => self::AGENT,
+            ));
+        } finally {
+            if ($resolve) {
+                remove_action('http_api_curl', $resolve);
+            }
+        }
+        if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
+            return '';
+        }
+        $xml = wp_remote_retrieve_body($response);
+        return strlen($xml) > $limit ? '' : $xml;
+    }
+
     /**
      * Open the page once with this user agent.
      *

@@ -33,17 +33,13 @@ final class SEOProStack_Keep_Cached_Sitemap {
         if ('comprehensive' !== SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH)) {
             return $empty;
         }
-        $child = !empty($map['files']);
-        $url   = $child ? $map['files'][0] : SEOProStack_Litespeed::sitemap_index();
-        if (!$child && '' === $url) {
+        $url = $map['files'][0] ?? SEOProStack_Litespeed::sitemap_index();
+        if ('' === $url) {
             // WordPress disables its sitemap on sites hidden from search engines.
             return $empty;
         }
-        if (!self::local($url) || !class_exists('XMLReader')) {
-            return null;
-        }
         $slice = self::read($url, (int) $map['offset']);
-        if (!$slice || ($child && $slice['index'])) {
+        if (!$slice || (!empty($map['files']) && $slice['index'])) {
             return null;
         }
         return array(
@@ -76,29 +72,13 @@ final class SEOProStack_Keep_Cached_Sitemap {
             && !preg_match('~[?#\\\\\x00-\x20]|(?:^|/)\.{1,2}(?:/|$)|%(?:2f|5c|2e|25)~i', $url);
     }
 
-    /** Read via the same origin as the warmer, with no redirects or cookies. */
+    /** Accept only local XML without document type declarations. */
     private static function read($url, $offset) {
-        $resolve = SEOProStack_Keep_Cached_Requests::resolver($url);
-        if ($resolve) {
-            add_action('http_api_curl', $resolve);
-        }
-        try {
-            $response = wp_remote_get($url, array(
-                'timeout'             => 10, // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout -- one sitemap in a background batch.
-                'redirection'         => 0,
-                'limit_response_size' => self::BYTES + 1,
-                'user-agent'          => SEOProStack_Keep_Cached_Requests::AGENT,
-            ));
-        } finally {
-            if ($resolve) {
-                remove_action('http_api_curl', $resolve);
-            }
-        }
-        if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
+        if (!self::local($url) || !class_exists('XMLReader')) {
             return null;
         }
-        $xml = wp_remote_retrieve_body($response);
-        if ('' === $xml || strlen($xml) > self::BYTES || false !== stripos($xml, '<!DOCTYPE') || false !== strpos($xml, "\0")) {
+        $xml = SEOProStack_Keep_Cached_Requests::sitemap_xml($url, self::BYTES);
+        if ('' === $xml || false !== stripos($xml, '<!DOCTYPE') || false !== strpos($xml, "\0")) {
             return null;
         }
         $previous = libxml_use_internal_errors(true);
@@ -130,10 +110,27 @@ final class SEOProStack_Keep_Cached_Sitemap {
 
     /** Iterate the records below a recognised root, without building a DOM. */
     private static function entries(XMLReader $reader, $offset, $index) {
-        $item  = false;
         $urls  = array();
-        $seen  = 0;
-        $end   = $reader->isEmptyElement;
+        $limit = $index ? self::FILES : self::PAGES;
+        $items = self::items($reader, $index ? 'sitemap' : 'url');
+        foreach ($items as $position => $url) {
+            if ($position < $offset) {
+                continue;
+            }
+            if (count($urls) >= $limit) {
+                return array('index' => $index, 'urls' => $urls, 'resume' => $position);
+            }
+            if (self::local($url)) {
+                $urls[] = $url;
+            }
+        }
+        return $items->getReturn() ? array('index' => $index, 'urls' => $urls, 'resume' => 0) : null;
+    }
+
+    /** Yield direct locations and report whether the root closed cleanly. */
+    private static function items(XMLReader $reader, $element) {
+        $item = false;
+        $end  = $reader->isEmptyElement;
         while ($reader->read()) {
             if (XMLReader::END_ELEMENT === $reader->nodeType && 0 === $reader->depth) {
                 $end = true;
@@ -142,20 +139,11 @@ final class SEOProStack_Keep_Cached_Sitemap {
                 continue;
             }
             if (1 === $reader->depth) {
-                $item = ($index ? 'sitemap' : 'url') === $reader->localName;
+                $item = $element === $reader->localName;
             } elseif ($item && 2 === $reader->depth && 'loc' === $reader->localName) {
-                if (++$seen <= $offset) {
-                    continue;
-                }
-                if (count($urls) >= ($index ? self::FILES : self::PAGES)) {
-                    return array('index' => $index, 'urls' => $urls, 'resume' => $seen - 1);
-                }
-                $url = trim($reader->readString());
-                if (self::local($url)) {
-                    $urls[] = $url;
-                }
+                yield trim($reader->readString());
             }
         }
-        return $end ? array('index' => $index, 'urls' => $urls, 'resume' => 0) : null;
+        return $end;
     }
 }
