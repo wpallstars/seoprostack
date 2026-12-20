@@ -2,7 +2,7 @@
 
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
-= Unreleased =
+= 1.3.234 =
 * Changed (Website Setup, #1803): Google Cloud and Translation tasks explain business-owned billing, restricted keys, saved translations, daily limits and costs for 1,000 pages.
 
 = 1.3.233 =

@@ -5,7 +5,7 @@ Tags: magic login, iframe, schedule posts, auto upload images, admin
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.233
+Stable tag: 1.3.234
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -149,9 +149,8 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.233 =
-* Added: Optional fake script blocking and firewall advice.
-* Changed: Hostinger setup guidance.
+= 1.3.234 =
+* Changed: Google Cloud setup and translation cost examples.
 
 Older: `changelog.txt`.
 
