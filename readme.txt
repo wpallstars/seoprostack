@@ -149,8 +149,8 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.234 =
-* Changed: Google Cloud setup and translation cost examples.
+= Unreleased =
+* Improved: Cache warming reports failures, retries and supports gradual sitemap fills.
 
 Older: `changelog.txt`.
 

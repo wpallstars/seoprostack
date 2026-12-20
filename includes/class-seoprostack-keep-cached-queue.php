@@ -91,6 +91,7 @@ final class SEOProStack_Keep_Cached_Queue {
             'opened'  => (int) $queue['opened'],
             'stops'   => (int) $queue['stops'],
             'stats'   => (array) ($queue['stats'] ?? array()),
+            'map'     => (array) ($queue['map'] ?? array()),
         );
     }
 
@@ -120,6 +121,7 @@ final class SEOProStack_Keep_Cached_Queue {
     public static function fill_later($network, $preload = false) {
         $queue            = self::get();
         $queue['full']    = true;
+        $queue['map']     = array();
         $queue['network'] = $queue['network'] || $network;
         $queue['preload'] = $queue['preload'] || $preload;
         if ($network) {
@@ -185,8 +187,47 @@ final class SEOProStack_Keep_Cached_Queue {
         $latest['crawl'] = $latest['crawl'] || SEOProStack_Keep_Cached_Requests::litespeed_crawler();
         if ($latest['purges'] === $queue['purges']) {
             $latest = array_merge($latest, array('full' => !$planned['done'], 'network' => !$planned['done'], 'site' => $planned['site'], 'round' => $planned['round'], 'since' => $planned['done'] ? 0 : $latest['since']));
+            if ($planned['done'] && 'comprehensive' === SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH)) {
+                $latest['full'] = true;
+                $latest['map']  = array('offset' => 0);
+            }
         }
         update_option(self::OPTION, $latest, false);
+        return $latest;
+    }
+
+    /** A network fill already covers this child's priority pages. */
+    public static function sitemap_later() {
+        $queue = self::get();
+        if (!$queue['full'] || $queue['map']) {
+            ++$queue['purges'];
+            $queue['full'] = true;
+            $queue['map']  = array('offset' => 0);
+            self::save($queue, self::DELAY, false);
+        }
+    }
+
+    /** Read at most one bounded sitemap slice, only when the queue has drained. */
+    public static function sitemap(array $queue) {
+        require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-keep-cached-sitemap.php';
+        $slice  = SEOProStack_Keep_Cached_Sitemap::next($queue['map']);
+        $latest = self::get();
+        if ($latest['purges'] !== $queue['purges'] || $latest['map'] !== $queue['map']) {
+            return $latest;
+        }
+        if (null === $slice) {
+            $latest['error'] = true;
+            $latest['stats']['failed']  = 1 + ($latest['stats']['failed'] ?? 0);
+            $latest['stats']['failure'] = __('Could not read the site’s XML sitemap', 'seoprostack');
+            return $latest;
+        }
+        $urls = self::merge($latest['urls'], $slice['urls']);
+        if (count($urls) <= SEOProStack_Keep_Cached_Pages::MAX) {
+            $latest['urls'] = $urls;
+            $latest['map']  = $slice['map'];
+            $latest['full'] = (bool) $slice['map'];
+            update_option(self::OPTION, $latest, false);
+        }
         return $latest;
     }
 

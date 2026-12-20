@@ -75,6 +75,9 @@ final class SEOProStack_Keep_Cached_CLI {
             WP_CLI::success('Background fill scheduled.');
             return;
         }
+        if ('comprehensive' === SEOProStack_Settings::get(SEOProStack_Keep_Pages_Cached::DEPTH)) {
+            WP_CLI::log('Priority pages only. Use --queue to include the sitemap in bounded background batches.');
+        }
         $urls    = SEOProStack_Keep_Cached_Pages::to_open($network);
         if (!empty($assoc['dry-run'])) {
             WP_CLI::log(implode("\n", $urls));

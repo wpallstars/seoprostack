@@ -934,6 +934,12 @@ With **Also in the admin** on, clicking a link to another admin screen also answ
 
 ### Keep pages cached (Speed)
 
+**Warming depth** defaults to **Automatic** (the existing limits below). **Essential** opens just the main pages and translations. **Standard** adds recent public content up to 1,000 addresses in total, even on a review site. **Comprehensive** opens the main pages first, then works through the site's WordPress, Rank Math or Yoast XML sitemap, if enabled. It reads one file per batch, up to 8 MiB, queuing at most 200 page addresses at a time. It needs PHP's XMLReader, follows only same-site addresses and does not change search visibility or turn on a second crawler. A network fill schedules each child's sitemap on that site's cron.
+
+**Results** in Options and `wp seoprostack keep-cached --status` show the last successful page request, pages opened, failed attempts and explicit cache hits and misses from the current or last fill. These are not visitor hit rates. `--queue` schedules the full background pass; the immediate command and `--dry-run` cover priority pages only in Comprehensive mode. Connection errors, HTTP 403, 408, 429 and 5xx stop the batch and retry after 1, 2, 3, 4 and 5 minutes without progress. Redirects and missing pages are skipped, not counted as opened.
+
+**After a move**, if a connection or TLS handshake fails, an address saved by SEO Pro Stack's Server IP fix from this release onward can be replaced by the new public address seen by WordPress. A direct HTTPS check must verify the certificate and get a 200 from LiteSpeed without Cloudflare. A repair schedules a refill. Manual, older and network-managed Server IP settings are left alone: if the home check fails, verify **LiteSpeed Cache → General → Server IP** yourself.
+
 **On by default.** Updates to plugins, themes and WordPress empty the page cache (LiteSpeed Cache's **Purge All On Upgrade**, WP-Optimize's purge on updates), and so do **Purge All**, menu saves and (through SEO Pro Stack) Customizer, widget and site title saves. Until someone opens each page again, every visitor waits for WordPress to build it, which on a day of frequent changes can be most of the day. With this on, the cache fills itself again within minutes:
 
 - About 90 seconds after the cache is emptied, WP-Cron opens the site's pages one at a time, as a visitor who is not logged in (and as a phone too, where the cache keeps a separate copy for phones), in the order visitors reach them: the home page; the pages in the header's menus (every menu location without "footer" in its name, in the order the theme registers them: Kadence's primary, secondary and mobile menus) and the other links in the site's header; the pages in the footer's menus and the other links in its footer; the home page's other links, in the order they come in the page; then the posts page. Up to 150 of these pages; where LiteSpeed Cache's crawler or WP-Optimize's preload covers the rest of the site, the newest pages and posts are added only until there are 50 pages in all (a site with more main pages keeps them all). The site's header and footer are Kadence's (`#masthead`, `#colophon`) or a block theme's header and footer template parts; the home page's HTML is read once, with the request that opens it first (as a visitor from the cache when LiteSpeed already holds it). Purges one after another, as during a run of updates, move the fill back until they stop, for up to 10 minutes; a purge while WP-Cron is already running the fill leaves it at its new time (the run checks the stored list first, GitHub issue #1362).
@@ -2915,6 +2921,10 @@ Deleting the plugin removes its settings (on multisite, every site's and the net
 Deactivating the plugin removes the WebP and AVIF rules from the uploads folder’s `.htaccess` (for every site when network-deactivated), the LiteSpeed request rules and the main address redirects from the site’s `.htaccess` (on multisite, when network-deactivated or deactivated on the main site) and the must-use file of Load plugins only where needed (on multisite, when network-deactivated), and Load the CSS each page uses first's stylesheet records.
 
 ## Changelog
+
+### Unreleased
+
+- Keep pages cached now reports failed requests, retries temporary failures and repairs a verified move when it set the old Server IP. Choose how far to warm, from main pages to a gradual sitemap fill (#1807).
 
 ### 1.3.234
 

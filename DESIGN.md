@@ -226,6 +226,10 @@ opens by itself when one of them is in use, so a saved choice is never
 hidden. Their descriptions name the problem each one fixes. The section uses
 the shared `--sps-*` colours, so it follows every admin colour scheme.
 
+Keep pages cached shows site-local results above Warming depth, in the
+standard panel note. Label cache counts as warming requests, not visitor
+traffic. Show only the status code, never a raw transport error or address.
+
 ## External link icons
 
 `includes/features/class-seoprostack-external-links.php` adds a small
