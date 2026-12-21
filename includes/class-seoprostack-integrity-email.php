@@ -58,10 +58,14 @@ class SEOProStack_Integrity_Email {
      * @return bool
      */
     private static function send(array $found) {
-        $site    = wp_specialchars_decode((string) get_option('blogname'), ENT_QUOTES);
-        /* translators: %s: site name */
-        $subject = sprintf(__('[%s] File and account integrity: new findings', 'seoprostack'), $site);
-        $message = __('SEO Pro Stack’s daily integrity checks found the following. It changed nothing. Check each one: an unexpected file or administrator can mean someone has broken into the site.', 'seoprostack')
+        $home = home_url('/');
+        $host = (string) wp_parse_url($home, PHP_URL_HOST);
+        $site = wp_specialchars_decode((string) get_option('blogname'), ENT_QUOTES);
+        /* translators: %s: site domain, or site name if the domain is unavailable */
+        $subject = sprintf(__('[%s] File and account integrity: new findings', 'seoprostack'), '' !== $host ? $host : $site);
+        /* translators: 1: site address, 2: site name */
+        $message = sprintf(__('Site: %1$s (%2$s)', 'seoprostack'), $home, $site) . "\n\n"
+            . __('SEO Pro Stack’s daily integrity checks found the following. It changed nothing. Check each one: an unexpected file or administrator can mean someone has broken into the site.', 'seoprostack')
             . "\n\n" . implode("\n", self::lines($found)) . "\n" . __('Details in Site Health:', 'seoprostack') . ' ' . admin_url('site-health.php');
         return wp_mail((string) get_option('admin_email'), $subject, $message);
     }

@@ -70,8 +70,10 @@ Record the debug log mark first.
   one-byte change to a file of the premium plugin. Run
   `wp cron event run seoprostack_integrity_checks`: Site Health and
   `wp seoprostack health` show four `critical` findings, by path or user
-  name, and one email arrives (check the mail log). Run it again: no second
-  email.
+  name, and one email arrives (check the mail log). Its subject starts with
+  the home domain in brackets. The first line gives the full home address
+  and site name, and the Site Health link still works. On multisite these
+  identify the main site. Run it again: no second email.
 - [ ] A one-byte change to a WordPress.org plugin's file is a `critical`
   finding under Plugins from WordPress.org; an `index.php` in uploads holding
   only `<?php // Silence is golden.` is not a finding.
@@ -88,6 +90,10 @@ Record the debug log mark first.
   | a WordPress.org plugin's `languages/x-en_US.l10n.php` | `<?php return ['messages'=>['a'=>'b']];`, next to `x-en_US.mo` | no |
   | the same plugin's `languages/y-en_US.l10n.php` | `<?php system('id');`, next to `y-en_US.mo` | yes |
   | the same plugin's `languages/z-en_US.l10n.php` | a clean `return [...]`, with no `.mo` | yes |
+
+  Repeat the three translation cases in SEO Pro Stack after the first scan.
+  Expect the same results. Change a translation cache that was present at
+  the first scan: even a change to a literal string is reported (#1819).
 
   The `#836` findings above (an extra `wp-includes` PHP file, a `.cache`
   file with PHP, a new administrator, a changed premium-plugin file) are

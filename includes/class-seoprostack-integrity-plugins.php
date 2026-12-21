@@ -164,9 +164,15 @@ class SEOProStack_Integrity_Plugins {
         if (false === $size || $size > self::MAX_L10N_FILE) {
             return false;
         }
-        $code = file_get_contents($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file, read, never run.
-        if (false === $code || '' === trim($code)) {
-            return false; // Unreadable, or empty: not a cache WordPress wrote.
+        // token_get_all builds the entire token array at once. Allow for a
+        // token array per byte in dense input, plus room to finish the scan.
+        $limit = wp_convert_hr_to_bytes((string) ini_get('memory_limit'));
+        if ($limit > 0 && memory_get_usage(true) + 320 * $size + 8 * MB_IN_BYTES > $limit) {
+            return false;
+        }
+        $code = file_get_contents($file, false, null, 0, $size + 1); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file, read, never run.
+        if (false === $code || strlen($code) !== $size || '' === trim($code)) {
+            return false; // Unreadable, changing or empty: report it.
         }
         $prev = null;
         foreach (token_get_all($code) as $token) {
@@ -244,8 +250,8 @@ class SEOProStack_Integrity_Plugins {
     }
 
     /**
-     * Whether a file differs from the record: a new PHP file, or a changed
-     * size or time with a different hash.
+     * Only new PHP files can be translation caches we did not record.
+     * Always check changes to recorded files, including translations.
      *
      * @param string                                    $base  Plugin folder.
      * @param string                                    $path  File.
@@ -255,7 +261,7 @@ class SEOProStack_Integrity_Plugins {
      */
     private static function local_changed($base, $path, array $meta, array $known) {
         if (!isset($known[$path])) {
-            return SEOProStack_Integrity_Files::is_php($path);
+            return SEOProStack_Integrity_Files::is_php($path) && !self::translation_cache($base . '/' . $path);
         }
         if ($known[$path][0] === $meta[0] && $known[$path][1] === $meta[1]) {
             return false;
