@@ -2,7 +2,7 @@
 
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
-= Unreleased =
+= 1.3.238 =
 * Fixed (Security, #1819): Integrity emails identify the site by domain in the subject and by address and name on the first line. Other plugins now get the same checks for new translation caches as WordPress.org plugins. Changes to recorded files still raise alerts.
 
 = 1.3.237 =
