@@ -2241,7 +2241,25 @@ LiteSpeed Cache keeps fast copies of pages on the server, and Cloudflare can kee
 
 Done when Purge All reports that Cloudflare was notified. (Only if the site's pages are cached by Cloudflare, `cf-cache-status` on the home page shows `MISS` straight after a purge; a visitor's request can refill it first, and `DYNAMIC` is normal when Cloudflare does not cache HTML.)
 
-##### 6. Setup Spam Protection (Cloudflare Turnstile)
+##### 6. Setup Cloudflare Edge Caching
+
+Cloudflare can serve public pages close to your visitors. Warming LiteSpeed Cache on the server does not switch this on. Wait until your own domain works over HTTPS, Cloudflare shows the website record as **Proxied** and SSL/TLS is **Full (strict)**.
+
+1. **Choose who sets it up.** To have WPALLSTARS do it, confirm the invitation address with your contact. In Cloudflare go to **Manage Account → Members → Invite**, select only this domain and grant access to edit Cache Rules and purge its cache. Tell your contact when the invitation is sent. Or keep control yourself and follow the steps below. Never post a password, API key or token in a task, comment or email.
+2. **Connect WordPress first.** In Cloudflare copy the **Zone ID** from the domain's Overview. Under **My Profile → API Tokens**, [create a custom token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) with **Zone → Cache Purge → Purge** for **Include → Specific zone** and this domain only. In **SEO Pro Stack → Speed**, enable **Clear Cloudflare’s copies of pages**, enter the token and Zone ID and set **Cloudflare edge time** to **1 day**. If the site was copied, have your host check for old values in `wp-config.php` first: `SEOPROSTACK_CLOUDFLARE_TOKEN` and `SEOPROSTACK_CLOUDFLARE_ZONE` take precedence. Leave LiteSpeed's **Clear Cloudflare cache** off on a shared domain: it clears every site, not just yours.
+3. **Prove that edits clear old copies.** Update a public page. Allow WordPress scheduled tasks to run, then reopen Speed and look for a new successful Cloudflare purge for this site. If it fails or never appears, stop here and check the domain, token and scheduled tasks. Do not cache HTML yet.
+4. **Cache only public pages.** Check for conflicting rules first. In Cloudflare open the domain's **Caching → Cache Rules → Create rule**, choose **Custom filter expression → Edit expression** and replace `example.com` below with the exact website hostname. This conservative rule skips requests with any cookie (including login and shopping sessions), credentials or query string. Add exclusions for your own sign-in, account, payment, preview and other private paths, including translated addresses. If unsure, restrict the rule to known public paths before deploying.
+
+`http.host eq "example.com" and http.request.method in {"GET" "HEAD"} and http.request.uri.query eq "" and http.cookie eq "" and not any(http.request.headers.names[*] eq "authorization") and http.request.uri.path.extension ne "php" and not (starts_with(lower(http.request.uri.path), "/wp-") or starts_with(lower(http.request.uri.path), "/admin") or starts_with(lower(http.request.uri.path), "/login") or starts_with(lower(http.request.uri.path), "/my-account") or starts_with(lower(http.request.uri.path), "/account") or starts_with(lower(http.request.uri.path), "/cart") or starts_with(lower(http.request.uri.path), "/checkout") or starts_with(lower(http.request.uri.path), "/preview"))`
+
+5. Select **Eligible for cache**. For **Edge TTL** use the origin's cache-control header and bypass caching if it is absent. Respect the origin for **Browser TTL** too. Do not force a fixed lifetime over private or no-cache responses. Deploy the rule.
+6. **Test before signing off.** Request the same public page twice without cookies (run `curl -sS -D - -o /dev/null URL` twice with the full page address). Look for `cf-cache-status: HIT` on the HTML, not just a picture. Check that signed-in pages, wp-admin, the cart and checkout never return a HIT. Edit the public page again and check the new text appears promptly to a signed-out visitor without a manual purge. If anything private is cached or old text persists, disable this rule, clear only the affected site's copies and investigate. Remove temporary access when finished.
+
+**With aidevops:** Store a separate token for this domain's Cache Rules and purge access with `aidevops secret set` on your computer. Ask: “Use my saved Cloudflare access and site SSH to check the existing rules and prove automatic purging works. Show me the proposed public-page rule and exclusions before enabling it. Verify a public HIT, private bypass and a fresh edit. Report results without secrets.” Keep only the purge token in WordPress.
+
+Done when a repeat public visit is a HIT, private requests bypass the cache and a saved change reaches visitors without anyone clearing the cache by hand.
+
+##### 7. Setup Spam Protection (Cloudflare Turnstile)
 
 *Added on sites where the `simple-cloudflare-turnstile` plugin is active.*
 
@@ -2255,7 +2273,7 @@ Done when Purge All reports that Cloudflare was notified. (Only if the site's pa
 
 A site copied from another one has that site's keys here: replace them with your own, or the check fails on your domain. Never paste a key into a task or comment. Done when the test response succeeds and a form sends with Turnstile showing.
 
-##### 7. Setup aidevops (your AI assistant)
+##### 8. Setup aidevops (your AI assistant)
 
 [aidevops](https://aidevops.sh) lets an AI assistant on your computer set up and look after this site with you: plugin updates, settings, checks and fixes, and these setup tasks.
 
@@ -2268,7 +2286,7 @@ Docs: [aidevops.sh/docs](https://aidevops.sh/docs) and [GitHub](https://github.c
 
 Done when `aidevops status` shows it ready.
 
-##### 8. Setup SSH Access for aidevops
+##### 9. Setup SSH Access for aidevops
 
 SSH lets aidevops run WordPress's command line (WP-CLI) on the server, so your AI can do in seconds what takes many clicks, and check its own work. Recommended for every site.
 
@@ -2281,7 +2299,7 @@ SSH lets aidevops run WordPress's command line (WP-CLI) on the server, so your A
 
 Never share your hosting password or private key. Done when `wp --info` works over SSH, with the default PHP or the one your AI found.
 
-##### 9. Connect your AI to this Board
+##### 10. Connect your AI to this Board
 
 Optional. With SSH (the task before), aidevops can already read and update this board through WP-CLI. To let another AI client (ChatGPT, Claude) work on the board directly:
 
@@ -2291,7 +2309,7 @@ Optional. With SSH (the task before), aidevops can already read and update this 
 
 Without any AI: work through the tasks in order and move each to Done when finished.
 
-##### 10. Setup Business Email (Purelymail)
+##### 11. Setup Business Email (Purelymail)
 
 Mailboxes people write to, such as hello@ and support@ at your domain. [Purelymail](https://purelymail.com/) is simple and low-cost ([pricing](https://purelymail.com/pricing)).
 
@@ -2302,7 +2320,7 @@ Mailboxes people write to, such as hello@ and support@ at your domain. [Purelyma
 
 Done when mail arrives both ways and Purelymail shows the DNS records as correct.
 
-##### 11. Setup Email Sending (Amazon SES)
+##### 12. Setup Email Sending (Amazon SES)
 
 The website's own emails (forms, newsletters, password resets) go through [Amazon SES](https://aws.amazon.com/ses/), so they reach inboxes instead of spam. FluentSMTP connects WordPress to it.
 
@@ -2313,7 +2331,7 @@ The website's own emails (forms, newsletters, password resets) go through [Amazo
 
 FluentSMTP encrypts the key with the site's salts: re-enter it if they change. A site copied from another one has that site's connections in FluentSMTP: delete them once yours works. Done when the test email arrives.
 
-##### 12. Setup File Storage (Cloudflare R2)
+##### 13. Setup File Storage (Cloudflare R2)
 
 [Cloudflare R2](https://developers.cloudflare.com/r2/get-started/) stores files off the server, such as backups, with no download fees. The free allowance covers most sites.
 
@@ -2324,7 +2342,7 @@ FluentSMTP encrypts the key with the site's salts: re-enter it if they change. A
 
 Done when a first backup appears in the bucket.
 
-##### 13. Setup Google Cloud
+##### 14. Setup Google Cloud
 
 Your business owns the Google Cloud project and pays Google for the services
 you enable, even on managed hosting. Search Console is free and separate.
@@ -2347,7 +2365,7 @@ you enable, even on managed hosting. Search Console is free and separate.
 Done when you control the project, billing and alerts. Check the cost examples
 in Setup Google Translation before enabling automatic translation.
 
-##### 14. Setup Google Search Console
+##### 15. Setup Google Search Console
 
 [Search Console](https://search.google.com/search-console/about) shows how Google sees the site: the searches it appears in, the pages Google cannot index and why, and problems to fix. It is free, and separate from Google Cloud. Do it once the site is on its own domain and open to search engines (**Settings → Reading**).
 
@@ -2358,7 +2376,7 @@ in Setup Google Translation before enabling automatic translation.
 
 Bing has its own task, next. Done when the property is verified and the sitemap shows **Success**.
 
-##### 15. Setup Bing Webmaster Tools
+##### 16. Setup Bing Webmaster Tools
 
 [Bing Webmaster Tools](https://www.bing.com/webmasters/about) does for Bing what Search Console does for Google: the searches the site appears in, the pages Bing cannot index and why, and a place to submit the sitemap. Bing's results also appear in other search engines, such as DuckDuckGo, Yahoo and Ecosia, and in Microsoft Copilot. It is free. Do it after Setup Google Search Console, once the site is on its own domain and open to search engines (**Settings → Reading**).
 
@@ -2369,7 +2387,7 @@ Bing has its own task, next. Done when the property is verified and the sitemap 
 
 Optional, with Rank Math: turn on its **Instant Indexing** module, which tells Bing at once when a page is published or changed (IndexNow). Done when the site shows as verified and the sitemap's status is **Success**.
 
-##### 16. Setup Google Translation (Cloud Translation API)
+##### 17. Setup Google Translation (Cloud Translation API)
 
 *Added on sites where the `translatepress-multilingual` plugin is active.*
 
@@ -2418,7 +2436,7 @@ a bulk translation.
 Done when new text translates using your key and you have checked the limits
 and billing alerts.
 
-##### 17. Setup Payment Processing
+##### 18. Setup Payment Processing
 
 Choose who takes card payments. You can use more than one.
 
@@ -2432,7 +2450,7 @@ Choose who takes card payments. You can use more than one.
 
 Done when a live payment reaches your account and its receipt email arrives.
 
-##### 18. Setup Backups, Updates and Uptime Alerts
+##### 19. Setup Backups, Updates and Uptime Alerts
 
 Keeps the site safe to change and tells you when it is down, before your customers do. The steps are for Hostinger; other hosts have the same three things under other names.
 
@@ -2444,7 +2462,7 @@ Keeps the site safe to change and tells you when it is down, before your custome
 
 Done when a backup within the site's interval is listed (the last day for a site that needs daily, otherwise the last week), one downloaded backup has been checked, WordPress Core auto-updates are set to **All updates** (and `WP_AUTO_UPDATE_CORE` is `true`), a comment here names the updater chosen and who checks updates each month, and the uptime alert is saved.
 
-##### 19. Setup Uptime Monitoring (updown.io)
+##### 20. Setup Uptime Monitoring (updown.io)
 
 [updown.io](https://updown.io/r/kddkt) checks the site from several countries and emails you when it stops answering, its SSL certificate is about to expire, or it gets slow, and gives it a public status page with its uptime and response times. It is pay-as-you-go: each check request uses one credit, so a check every 5 minutes uses about 8,640 credits a month. Skip this task if the site already has an uptime monitor you are happy with.
 
@@ -2458,7 +2476,7 @@ Done when the check shows the site up, the support mailbox is selected for its a
 
 **With aidevops:** your AI can create the check and status page with `updown-helper.sh`, add both DNS records through the DNS host's API and check them with `updown-helper.sh status-page domain`; no updown.io screen is needed.
 
-##### 20. Setup Project Management (Fluent Boards)
+##### 21. Setup Project Management (Fluent Boards)
 
 *Added on sites where the `fluent-boards` plugin is active.*
 
@@ -2925,6 +2943,10 @@ Deleting the plugin removes its settings (on multisite, every site's and the net
 Deactivating the plugin removes the WebP and AVIF rules from the uploads folder’s `.htaccess` (for every site when network-deactivated), the LiteSpeed request rules and the main address redirects from the site’s `.htaccess` (on multisite, when network-deactivated or deactivated on the main site) and the must-use file of Load plugins only where needed (on multisite, when network-deactivated), and Load the CSS each page uses first's stylesheet records.
 
 ## Changelog
+
+### Unreleased
+
+- Website Setup now walks you through Cloudflare edge caching, from granting access and testing automatic purges to checking public and private pages. Adding the task does not change cache settings (#1815).
 
 ### 1.3.236
 
