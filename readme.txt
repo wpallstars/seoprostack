@@ -149,8 +149,8 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.237 =
-* Added: Cloudflare edge caching guide on Website Setup.
+= Unreleased =
+* Fixed: Site names in alerts and false alarms for translation caches.
 
 Older: `changelog.txt`.
 

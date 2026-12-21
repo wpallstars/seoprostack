@@ -244,8 +244,8 @@ class SEOProStack_Integrity_Plugins {
     }
 
     /**
-     * Whether a file differs from the record: a new PHP file, or a changed
-     * size or time with a different hash.
+     * Only new PHP files can be translation caches we did not record.
+     * Always check changes to recorded files, including translations.
      *
      * @param string                                    $base  Plugin folder.
      * @param string                                    $path  File.
@@ -255,7 +255,7 @@ class SEOProStack_Integrity_Plugins {
      */
     private static function local_changed($base, $path, array $meta, array $known) {
         if (!isset($known[$path])) {
-            return SEOProStack_Integrity_Files::is_php($path);
+            return SEOProStack_Integrity_Files::is_php($path) && !self::translation_cache($base . '/' . $path);
         }
         if ($known[$path][0] === $meta[0] && $known[$path][1] === $meta[1]) {
             return false;
