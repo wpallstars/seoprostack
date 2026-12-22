@@ -312,14 +312,23 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             return;
         }
         $on = self::files_on();
-        if (self::block_sync(self::FILES_MARKER, self::FILES_STATE, $on ? self::files_targets() : null, self::files_rules())) {
+        if (self::block_sync(self::FILES_MARKER, self::FILES_STATE, $on, self::files_targets(), self::files_rules(), array(__CLASS__, 'files_on'))) {
             // What can be downloaded has changed.
             delete_transient(self::EXPOSED);
         }
         $on = self::uploads_on();
-        self::block_sync(self::UPLOADS_MARKER, self::UPLOADS_STATE, $on ? self::uploads_targets() : null, self::uploads_rules());
-        $on = SEOProStack_Settings::get(self::TRAFFIC_KEY);
-        self::block_sync(self::TRAFFIC_MARKER, self::TRAFFIC_STATE, $on ? self::traffic_targets() : null, self::traffic_rules());
+        self::block_sync(self::UPLOADS_MARKER, self::UPLOADS_STATE, $on, self::uploads_targets(), self::uploads_rules(), array(__CLASS__, 'uploads_on'));
+        $on = self::traffic_on();
+        self::block_sync(self::TRAFFIC_MARKER, self::TRAFFIC_STATE, $on, self::traffic_targets(), self::traffic_rules(), array(__CLASS__, 'traffic_on'));
+    }
+
+    /**
+     * Whether fake script probe blocking is switched on.
+     *
+     * @return bool
+     */
+    public static function traffic_on() {
+        return (bool) SEOProStack_Settings::get(self::TRAFFIC_KEY);
     }
 
     /** Only the home directory, not separate content or upload roots. */
@@ -422,35 +431,76 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     /**
      * Keep one marked block in step: write it to the target .htaccess files
      * and remove it from those it left. Checks complete blocks even when
-     * the saved hash matches; retries while a file cannot be written.
+     * the saved hash matches, and checks that off blocks are absent even when
+     * no state record is saved; retries while a file cannot be written.
      *
-     * @param string        $marker  Block marker.
-     * @param string        $state   Site option keeping hash, targets and status.
-     * @param string[]|null $targets Files that need it; null when the choice is off.
-     * @param string[]      $rules   Rules of the block.
+     * @param string        $marker     Block marker.
+     * @param string        $state      Site option keeping hash, targets and status.
+     * @param bool          $on         Whether the choice is on.
+     * @param string[]      $candidates Files that would hold the block when on.
+     * @param string[]      $rules      Rules of the block.
+     * @param callable|null $confirm    Optional callback to recheck enabled state under the file lock.
      * @return bool Whether anything was synced.
      */
-    private static function block_sync($marker, $state, $targets, array $rules) {
+    private static function block_sync($marker, $state, $on, array $candidates, array $rules, $confirm = null) {
         global $is_apache;
-        $on      = null !== $targets;
-        $targets = $on ? $targets : array();
-        // Servers that do not read .htaccess files get no block. The server
-        // is in the hash, so a site moved to another server is synced again.
-        $write = ($on && !empty($is_apache)) ? $rules : array();
-        $want  = $on ? self::block_hash($rules, $targets, $write) : '';
+        $targets = array();
+        $write   = array();
+        $want    = '';
+        if ($on) {
+            $targets = $candidates;
+            // Servers that do not read .htaccess files get no block. The server
+            // is in the hash, so a site moved to another server is synced again.
+            $write = !empty($is_apache) ? $rules : array();
+            $want  = self::block_hash($rules, $targets, $write);
+        }
         $saved = (array) get_site_option($state, array());
-        if (self::block_in_step($saved, $want, $targets, $marker, $write)) {
+        if (self::block_in_step($saved, $want, $targets, $candidates, $marker, $write)) {
             return false;
         }
         $old    = isset($saved['targets']) && is_array($saved['targets']) ? $saved['targets'] : array();
-        $files  = array_unique(array_merge($old, $targets));
-        $status = self::block_write_all($files, $targets, $write, $marker);
+        $files  = array_unique(array_merge($old, $candidates));
+        $status = self::block_write_all($files, $targets, $write, $marker, self::block_recheck($confirm, $on));
+        if ('aborted' === $status) {
+            return false;
+        }
         if ('unwritable' === $status) {
             // Include former targets so the next sync retries failed removals.
             $targets = $files;
         }
         self::block_save($state, $on, array('hash' => $want, 'targets' => $targets, 'status' => $status), $write);
         return true;
+    }
+
+    /**
+     * Build a lock-time callback that checks whether the enabled state still
+     * matches the sync that is about to write.
+     *
+     * @param callable|null $confirm Callback returning the current enabled state.
+     * @param bool          $on      State this sync is acting on.
+     * @return callable|null
+     */
+    private static function block_recheck($confirm, $on) {
+        if (!is_callable($confirm)) {
+            return null;
+        }
+        return function () use ($confirm, $on) {
+            return self::block_choice_matches($confirm, $on);
+        };
+    }
+
+    /**
+     * Re-read the saved setting under the file lock so a concurrent toggle
+     * does not get overwritten by a stale sync.
+     *
+     * @param callable $confirm  Callback returning the current enabled state.
+     * @param bool     $expected State this sync is acting on.
+     * @return bool
+     */
+    private static function block_choice_matches($confirm, $expected) {
+        wp_cache_delete('alloptions', 'options');
+        wp_cache_delete(SEOProStack_Settings::OPTION, 'options');
+        return (bool) call_user_func($confirm) === (bool) $expected;
     }
 
     /**
@@ -466,48 +516,104 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     }
 
     /**
-     * Whether the saved state matches and written blocks are still present.
+     * Whether the saved state matches, written blocks are still present, and
+     * off blocks are absent from candidate files even without saved state.
      *
-     * @param array    $saved   Saved state.
-     * @param string   $want    Wanted hash; empty when the choice is off.
-     * @param string[] $targets Files that need the block.
-     * @param string   $marker  Block marker.
-     * @param string[] $write   Rules that must be present; empty for no .htaccess.
+     * @param array    $saved      Saved state.
+     * @param string   $want       Wanted hash; empty when the choice is off.
+     * @param string[] $targets    Files that need the block.
+     * @param string[] $candidates Files that would hold the block when on.
+     * @param string   $marker     Block marker.
+     * @param string[] $write      Rules that must be present; empty for no .htaccess.
      * @return bool
      */
-    private static function block_in_step(array $saved, $want, array $targets, $marker, array $write) {
-        $had = isset($saved['hash']) ? $saved['hash'] : '';
-        if ($had !== $want || (isset($saved['status']) && 'unwritable' === $saved['status'])) {
+    private static function block_in_step(array $saved, $want, array $targets, array $candidates, $marker, array $write) {
+        $had    = isset($saved['hash']) ? $saved['hash'] : '';
+        $status = isset($saved['status']) ? $saved['status'] : '';
+        if ($had !== $want || 'unwritable' === $status) {
             return false;
         }
-        if ($write && isset($saved['status']) && 'written' === $saved['status']) {
-            $block = '# BEGIN ' . $marker . "\n" . implode("\n", $write) . "\n# END " . $marker . "\n";
-            foreach ($targets as $file) {
-                if (!is_readable($file)) {
-                    return false;
-                }
-                $contents = file_get_contents($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local .htaccess file.
-                if (false === $contents || false === strpos(str_replace("\r\n", "\n", $contents) . "\n", $block)) {
-                    return false;
-                }
+        if ($write && 'written' === $status) {
+            return self::block_files_have($targets, $marker, $write);
+        }
+        if ('' === $want) {
+            return self::block_files_clear($candidates, $marker);
+        }
+        return true;
+    }
+
+    /**
+     * Whether every target file is readable and holds the exact marked block.
+     *
+     * @param string[] $targets Files that must hold the block.
+     * @param string   $marker  Block marker.
+     * @param string[] $write   Rules of the block.
+     * @return bool
+     */
+    private static function block_files_have(array $targets, $marker, array $write) {
+        $block = '# BEGIN ' . $marker . "\n" . implode("\n", $write) . "\n# END " . $marker . "\n";
+        foreach ($targets as $file) {
+            if (!is_readable($file)) {
+                return false;
+            }
+            $contents = file_get_contents($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local .htaccess file.
+            if (false === $contents || false === strpos(str_replace("\r\n", "\n", $contents) . "\n", $block)) {
+                return false;
             }
         }
         return true;
     }
 
     /**
+     * Whether every readable candidate file is free of the marked block.
+     *
+     * @param string[] $candidates Files that would hold the block when on.
+     * @param string   $marker     Block marker.
+     * @return bool
+     */
+    private static function block_files_clear(array $candidates, $marker) {
+        foreach ($candidates as $file) {
+            if (!is_file($file) || !is_readable($file)) {
+                continue;
+            }
+            $contents = file_get_contents($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local .htaccess file.
+            if (false !== $contents && self::block_present($contents, $marker)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a file still holds a marked block that block_contents() removes.
+     *
+     * @param string $contents File contents.
+     * @param string $marker   Block marker.
+     * @return bool
+     */
+    private static function block_present($contents, $marker) {
+        $quoted = preg_quote($marker, '/');
+        return 1 === preg_match('/# BEGIN ' . $quoted . '\r?\n.*?# END ' . $quoted . '[^\n]*(\n|$)/s', $contents);
+    }
+
+    /**
      * Write the block to the files that need it and remove it from the rest.
      *
-     * @param string[] $files   Files that had or need the block.
-     * @param string[] $targets Files that need it.
-     * @param string[] $write   Rules to write.
-     * @param string   $marker  Block marker.
-     * @return string 'written', or 'unwritable' when a file could not be changed.
+     * @param string[]      $files   Files that had or need the block.
+     * @param string[]      $targets Files that need it.
+     * @param string[]      $write   Rules to write.
+     * @param string        $marker  Block marker.
+     * @param callable|null $confirm Optional callback to confirm the choice under the lock.
+     * @return string 'written', 'aborted', or 'unwritable' when a file could not be changed.
      */
-    private static function block_write_all(array $files, array $targets, array $write, $marker) {
+    private static function block_write_all(array $files, array $targets, array $write, $marker, $confirm = null) {
         $status = 'written';
         foreach ($files as $file) {
-            if (!self::files_write($file, in_array($file, $targets, true) ? $write : array(), $marker)) {
+            $result = self::files_write_checked($file, in_array($file, $targets, true) ? $write : array(), $marker, $confirm);
+            if ('aborted' === $result) {
+                return 'aborted';
+            }
+            if ('written' !== $result) {
                 $status = 'unwritable';
             }
         }
@@ -599,11 +705,25 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      * @return bool Whether the file is as asked now.
      */
     public static function files_write($file, array $rules, $marker = self::FILES_MARKER) {
+        return 'written' === self::files_write_checked($file, $rules, $marker, null);
+    }
+
+    /**
+     * Write or remove a marked block under its file lock, optionally confirming
+     * that the caller's enabled state still holds before touching the file.
+     *
+     * @param string        $file    .htaccess path.
+     * @param string[]      $rules   Rules; empty removes the block.
+     * @param string        $marker  Block marker.
+     * @param callable|null $confirm Optional callback returning false to abort.
+     * @return string 'written', 'aborted', or 'unwritable'.
+     */
+    private static function files_write_checked($file, array $rules, $marker, $confirm) {
         // One writer at a time over the whole read, change and write, so two
         // blocks (this one and Redirect to the main address) cannot overwrite
         // each other. No lock to be had: go on without, as before.
         $lock = self::files_lock($file);
-        $done = self::files_write_locked($file, $rules, $marker);
+        $done = self::files_write_locked($file, $rules, $marker, $confirm);
         if ($lock) {
             flock($lock, LOCK_UN); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_flock -- releases the lock.
             fclose($lock); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- own lock file.
@@ -634,18 +754,38 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     /**
      * The read, change and write of files_write(), under its lock.
      *
+     * @param string        $file    .htaccess path.
+     * @param string[]      $rules   Rules; empty removes the block.
+     * @param string        $marker  Block marker.
+     * @param callable|null $confirm Optional callback returning false to abort.
+     * @return string 'written', 'aborted', or 'unwritable'.
+     */
+    private static function files_write_locked($file, array $rules, $marker, $confirm = null) {
+        if (is_callable($confirm) && !call_user_func($confirm)) {
+            return 'aborted';
+        }
+        $exists = is_file($file);
+        if (!$rules && !$exists) {
+            return 'written';
+        }
+        return self::files_apply($file, $exists, $rules, $marker) ? 'written' : 'unwritable';
+    }
+
+    /**
+     * Read an .htaccess file, update the marked block in memory and save it.
+     *
      * @param string   $file   .htaccess path.
+     * @param bool     $exists Whether the file exists.
      * @param string[] $rules  Rules; empty removes the block.
      * @param string   $marker Block marker.
      * @return bool Whether the file is as asked now.
      */
-    private static function files_write_locked($file, array $rules, $marker) {
-        $exists = is_file($file);
-        if (!$rules && !$exists) {
-            return true;
+    private static function files_apply($file, $exists, array $rules, $marker) {
+        $contents = $exists ? file_get_contents($file) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file.
+        if (false === $contents) {
+            return false;
         }
-        $contents = $exists ? (string) file_get_contents($file) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file.
-        $new      = self::block_contents($contents, $rules, $marker);
+        $new = self::block_contents($contents, $rules, $marker);
         if (null === $new) {
             return false;
         }
@@ -678,7 +818,9 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     }
 
     /**
-     * Save new .htaccess contents, deleting a file left empty.
+     * Save new .htaccess contents via a same-directory temporary file renamed
+     * into place so the live file stays complete across replacement, or delete
+     * a file left empty.
      *
      * @param string $file   .htaccess path.
      * @param string $new    New contents.
@@ -686,16 +828,39 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      * @return bool Whether the file is as asked now.
      */
     private static function files_put($file, $new, $exists) {
-        if (!($exists ? wp_is_writable($file) : wp_is_writable(dirname($file)))) {
-            return false;
-        }
         if ('' === trim($new)) {
+            if (!$exists) {
+                return true;
+            }
+            if (!wp_is_writable($file) || !wp_is_writable(dirname($file))) {
+                return false;
+            }
             // wp_delete_file() returns nothing before WordPress 6.6, so check.
             wp_delete_file($file);
             return !file_exists($file);
         }
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- as insert_with_markers(), which can only append a new block.
-        return false !== file_put_contents($file, $new, LOCK_EX);
+        if (!wp_is_writable(dirname($file)) || ($exists && !wp_is_writable($file))) {
+            return false;
+        }
+        $temp = $file . '.' . wp_generate_password(8, false) . '.tmp';
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- a temporary file renamed into place.
+        $written = file_put_contents($temp, $new);
+        if (strlen($new) !== $written) {
+            wp_delete_file($temp);
+            return false;
+        }
+        if ($exists) {
+            $mode = @fileperms($file); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- preserve existing permissions when available.
+            if (false !== $mode) {
+                @chmod($temp, $mode & 0777); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- match the replaced .htaccess permissions.
+            }
+        }
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- same folder, so the live .htaccess stays complete.
+        if (!rename($temp, $file)) {
+            wp_delete_file($temp);
+            return false;
+        }
+        return true;
     }
 
     /**
