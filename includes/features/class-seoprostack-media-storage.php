@@ -1636,7 +1636,17 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (isset($record['signature']) && !empty($record['files'])) {
             $saved = get_option(self::DESTINATIONS, array());
             $record['url'] = isset($record['url']) ? $record['url'] : (isset($saved['previous']['url']) ? $saved['previous']['url'] : '');
-            add_option(self::JOB . 'archive_' . $record['signature'] . '_' . (int) $id, $record, '', false);
+            $name = self::JOB . 'archive_' . $record['signature'] . '_' . (int) $id;
+            $old = get_option($name);
+            if (is_array($old)) {
+                if (!empty($old['files']) && is_array($old['files'])) {
+                    $record['files'] = $record['files'] + $old['files'];
+                }
+                if ('' === $record['url'] && !empty($old['url']) && is_string($old['url'])) {
+                    $record['url'] = $old['url'];
+                }
+            }
+            update_option($name, $record, false);
         }
     }
 
@@ -7475,6 +7485,12 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         $bucket_prefix = $config['prefix'];
         $start = microtime(true);
         $client = $execute ? self::client() : null;
+        $cursor_name = self::JOB . 'purge_cursor';
+        $scope_key = hash('sha256', (string) wp_json_encode(array($signature, $scope['mode'], $scope['attachment'], $scope['prefix'])));
+        $saved_cursor = $execute ? get_option($cursor_name, array()) : array();
+        $resumed = is_array($saved_cursor) && ($saved_cursor['scope'] ?? '') === $scope_key && is_string($saved_cursor['after'] ?? null) && '' !== $saved_cursor['after'];
+        $start_after = $resumed ? $saved_cursor['after'] : '';
+        $had_skipped = $resumed && !empty($saved_cursor['had_skipped']);
         $state = array(
             'matched' => 0,
             'deleted' => 0,
@@ -7482,6 +7498,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             'failed' => 0,
             'paused' => false,
             'more' => false,
+            'cursor' => $start_after,
             'deleted_keys' => array(),
         );
 
@@ -7490,7 +7507,34 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         } else {
             self::purge_deleted_scan($scope['prefix'], $signature, $bucket_prefix, $limit, $client, $start, $state);
             if ($execute && !empty($state['deleted_keys'])) {
-                self::prune_deleted_archives($signature, $state['deleted_keys'], $start);
+                if (self::prune_deleted_archives($signature, $state['deleted_keys'], $start)) {
+                    foreach ($state['deleted_keys'] as $delete_name) {
+                        delete_option($delete_name);
+                    }
+                } else {
+                    $state['paused'] = true;
+                    $state['more'] = true;
+                    $state['cursor'] = $start_after;
+                }
+            }
+        }
+
+        if ($execute) {
+            if ($state['more'] && '' !== $state['cursor']) {
+                update_option(
+                    $cursor_name,
+                    array(
+                        'scope' => $scope_key,
+                        'after' => $state['cursor'],
+                        'had_skipped' => $had_skipped || $state['skipped_claimed'] > 0 || $state['failed'] > 0,
+                    ),
+                    false
+                );
+            } else {
+                delete_option($cursor_name);
+                if ($had_skipped) {
+                    $state['more'] = true;
+                }
             }
         }
 
@@ -7546,28 +7590,43 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             return;
         }
 
+        $after = $state['cursor'];
+        $state['cursor'] = '';
+        $keys = array_map('strval', array_keys($record['files']));
+        sort($keys, SORT_STRING);
         $processed = 0;
-        foreach ($record['files'] as $key => $info) {
-            $key = (string) $key;
+        foreach ($keys as $key) {
+            if (!self::more_time($start, 180)) {
+                $state['paused'] = true;
+                $state['more'] = true;
+                $state['cursor'] = $after;
+                break;
+            }
+            if ('' !== $after && strcmp($key, $after) <= 0) {
+                continue;
+            }
             $delete_name = self::delete_job_name($signature, $key);
             if ('' === self::purge_deleted_job_key(get_option($delete_name), $signature)) {
+                $after = $key;
                 continue;
             }
             if ($processed >= $limit) {
                 $state['more'] = true;
+                $state['cursor'] = $after;
                 break;
             }
-            if ($client && !self::more_time($start, 180)) {
-                $state['paused'] = true;
-                $state['more'] = true;
-                break;
-            }
-            ++$processed;
+            $info = $record['files'][$key] ?? null;
             $relative = (is_array($info) && !empty($info['relative']) && is_string($info['relative']))
                 ? $info['relative']
                 : self::purge_deleted_relative($key, $bucket_prefix);
-            if (self::purge_deleted_key($key, $relative, $delete_name, $client, $state)) {
+            $outcome = self::purge_deleted_key($key, $relative, $delete_name, $client, $state);
+            $after = $key;
+            if ('claimed' !== $outcome) {
+                ++$processed;
+            }
+            if ('deleted' === $outcome) {
                 self::purge_deleted_archive_remove($archive_name, $record, $key);
+                delete_option($delete_name);
             }
         }
     }
@@ -7584,31 +7643,41 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @param array $state Running counters and flags.
      */
     private static function purge_deleted_scan($prefix, $signature, $bucket_prefix, $limit, $client, $start, &$state) {
-        $after = '';
+        $after = $state['cursor'];
+        $state['cursor'] = '';
         $processed = 0;
+        $inspected = 0;
+        $max_inspected = max(2000, $limit * 20);
         do {
             $names = self::jobs(200, $after, 'delete_' . $signature . '_');
             foreach ($names as $delete_name) {
-                if ($client && !self::more_time($start, 180)) {
+                if (!self::more_time($start, 180) || $inspected >= $max_inspected) {
                     $state['paused'] = true;
                     $state['more'] = true;
+                    $state['cursor'] = $after;
                     return;
                 }
-                $after = $delete_name;
+                ++$inspected;
                 $key = self::purge_deleted_job_key(get_option($delete_name), $signature);
                 if ('' === $key) {
+                    $after = $delete_name;
                     continue;
                 }
                 if ('' !== $prefix && 0 !== strpos($key, $prefix)) {
+                    $after = $delete_name;
                     continue;
                 }
                 if ($processed >= $limit) {
                     $state['more'] = true;
+                    $state['cursor'] = $after;
                     return;
                 }
-                ++$processed;
                 $relative = self::purge_deleted_relative($key, $bucket_prefix);
-                self::purge_deleted_key($key, $relative, $delete_name, $client, $state);
+                $outcome = self::purge_deleted_key($key, $relative, $delete_name, $client, $state);
+                $after = $delete_name;
+                if ('claimed' !== $outcome) {
+                    ++$processed;
+                }
             }
         } while ($names);
     }
@@ -7635,38 +7704,38 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @param string $delete_name Queued delete option name.
      * @param SEOProStack_S3_Client|null $client S3 client when executing, null for preview.
      * @param array $state Running counters and flags.
-     * @return bool True when the object was deleted and its delete option removed.
+     * @return string Outcome: claimed, matched, failed, or deleted.
      */
     private static function purge_deleted_key($key, $relative, $delete_name, $client, &$state) {
         if (self::conflicting_files(0, array($key => array('relative' => $relative)))) {
             ++$state['skipped_claimed'];
             WP_CLI::warning(sprintf('Skipped %s: still claimed by a live attachment.', $key));
-            return false;
+            return 'claimed';
         }
         if (!$client) {
             ++$state['matched'];
             WP_CLI::log(sprintf('Would delete %s', $key));
-            return false;
+            return 'matched';
         }
         $result = $client->delete($key);
         if (is_wp_error($result)) {
             ++$state['failed'];
             WP_CLI::warning(sprintf('Failed to delete %s: %s', $key, $result->get_error_message()));
-            return false;
+            return 'failed';
         }
-        delete_option($delete_name);
         ++$state['deleted'];
-        $state['deleted_keys'][$key] = true;
+        $state['deleted_keys'][$key] = $delete_name;
         WP_CLI::log(sprintf('Deleted %s', $key));
-        return true;
+        return 'deleted';
     }
 
     /**
      * Remove deleted keys from current-signature archive options and drop empty ones.
      *
      * @param string $signature Current destination fingerprint.
-     * @param array<string,bool> $deleted_keys Deleted object keys.
+     * @param array<string,string> $deleted_keys Deleted object keys mapped to delete option names.
      * @param float $start Execution start timestamp.
+     * @return bool True when all archives were scanned; false if paused at the time budget.
      */
     private static function prune_deleted_archives($signature, $deleted_keys, $start) {
         $after = '';
@@ -7675,7 +7744,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             foreach ($names as $archive_name) {
                 $after = $archive_name;
                 if (!self::more_time($start, 180)) {
-                    return;
+                    return false;
                 }
                 $record = get_option($archive_name);
                 if (!is_array($record) || empty($record['files']) || !is_array($record['files'])) {
@@ -7698,6 +7767,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
                 }
             }
         } while ($names);
+        return true;
     }
 
     /**
@@ -7718,12 +7788,16 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             : ($state['more'] ? 'more' : (string) $scoped_remaining);
 
         if (!$execute) {
-            WP_CLI::log(sprintf(
+            $message = sprintf(
                 'Dry run: %d queued object(s) would be deleted; %d skipped (live claim); %s remaining.',
                 $state['matched'],
                 $state['skipped_claimed'],
                 $remaining
-            ));
+            );
+            if ($state['paused']) {
+                $message .= ' Paused at the scan budget.';
+            }
+            WP_CLI::log($message);
             if ($state['matched'] > 0) {
                 WP_CLI::log('Run again with --delete-objects (and without --dry-run) to delete these objects from the bucket.');
             }
@@ -7738,7 +7812,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             $remaining
         );
         if ($state['paused']) {
-            $message .= ' Paused at the time budget; repeat to continue.';
+            $message .= ' Paused at the scan budget; repeat to continue.';
         }
         if ($state['failed'] > 0) {
             return new WP_Error('storage_purge_deleted', $message);
