@@ -3,6 +3,7 @@
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
 = Unreleased =
+* Fixed (Security, #1841): Block fake script requests now reads the main site's setting on multisite subsites without `switch_to_blog()`, so anonymous `/wp-json/` index filtering applies across every subsite when enabled on the main site.
 * Added (Media in cloud storage, #1831): `wp seoprostack media-storage purge-deleted` (`--attachment=<id>`, `--prefix=<key-prefix>`, or `--all`) for explicit operator-invoked purging of deleted attachments' public bucket objects (read-only preview by default, `--delete-objects` under the batch lease with live-attachment claim protection), and `deleted queued` count in `media-storage status`. Automatic background jobs continue skipping `delete` jobs.
 
 = 1.3.241 =

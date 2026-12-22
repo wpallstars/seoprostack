@@ -2980,6 +2980,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ### Unreleased
 
+- Fixed (**Block fake script requests**, multisite): read the main site's setting on subsites without `switch_to_blog()`, so anonymous `/wp-json/` index filtering applies across every subsite when enabled on the main site (#1841).
 - Added `wp seoprostack media-storage purge-deleted` (`--attachment=<id>`, `--prefix=<key-prefix>`, or `--all`) to preview queued public-bucket deletions read-only by default and explicitly delete them with `--delete-objects` under the batch lease while skipping keys claimed by live attachments, plus a `deleted queued` count in `media-storage status` (#1831).
 
 ### 1.3.241
