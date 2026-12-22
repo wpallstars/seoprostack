@@ -1,8 +1,8 @@
 {
     "name": "Fluent Forms",
     "tested": "6.2.15",
-    "updated": "2026-10-01",
-    "notes": "Four forms named for what they are for. With FluentCRM active, each sends people to the FluentCRM list named after the form (Website Contact Form, Website Booking Form, Website Newsletter Subscription Form, Data Subject Access Request Form), so a contact’s lists show where they came from, and ticks and choices on the form add tags: the newsletter tick box adds Website Newsletter Subscriber, and the access request’s “Data Subject Access Type(s)” adds Customer / Client, Supplier, Contractor, Employee or Website User. The Discovery Call Form also fills the Company, Role and Website contact fields. The lists and tags are added with the forms when they are missing, so it does not matter whether FluentCRM’s starter data is added first. Forms added while FluentCRM is inactive have no feed: remove and add them again once it is active, or set one up under the form’s Integrations. Phone numbers and the access request’s proof of identity and address uploads need Fluent Forms Pro; without it the forms are added without them, so ask for proof when you reply to a request. Notifications and styles are Fluent Forms’ own defaults; set the consent wording and the confirmation messages to suit the site. The access request form keeps entries for 10 years and then deletes them.",
+    "updated": "2026-12-22",
+    "notes": "Four forms named for what they are for. With FluentCRM active, Contact Form, Discovery Call Form and Subscription Form send people to the FluentCRM list named after the form (Website Contact Form, Website Booking Form, Website Newsletter Subscription Form), so a contact’s lists show where they came from, and the newsletter tick box adds the Website Newsletter Subscriber tag. The Discovery Call Form also fills the Company, Role and Website contact fields. The lists and tag are added with the forms when they are missing, so it does not matter whether FluentCRM’s starter data is added first. Forms added while FluentCRM is inactive have no feed: remove and add them again once it is active, or set one up under the form’s Integrations. The Data Subject Access Request Form has the form key dsar, stays out of FluentCRM marketing lists, does not embed visitor IP or browser fields in cached page HTML, and deletes entries after 1 year (365 days); sites using SEO Pro Cookie Consent can also use its built-in Personal Data Requests workflow instead. Phone numbers and the access request’s optional proof of identity, address and third-party authority uploads need Fluent Forms Pro; without it the forms are added without them, so ask for proof only when needed after verifying email ownership. Notifications and styles are Fluent Forms’ own defaults; set the consent wording and the confirmation messages to suit the site.",
     "items": {
         "fluentcrm_lists": [
             {
@@ -19,39 +19,9 @@
                 "slug": "website-newsletter-subscription-form",
                 "title": "Website Newsletter Subscription Form",
                 "when": "fluent-crm"
-            },
-            {
-                "slug": "data-subject-access-request-form",
-                "title": "Data Subject Access Request Form",
-                "when": "fluent-crm"
             }
         ],
         "fluentcrm_tags": [
-            {
-                "slug": "customer-client",
-                "title": "Customer / Client",
-                "when": "fluent-crm"
-            },
-            {
-                "slug": "supplier",
-                "title": "Supplier",
-                "when": "fluent-crm"
-            },
-            {
-                "slug": "employee",
-                "title": "Employee",
-                "when": "fluent-crm"
-            },
-            {
-                "slug": "contractor",
-                "title": "Contractor",
-                "when": "fluent-crm"
-            },
-            {
-                "slug": "website-user",
-                "title": "Website User",
-                "when": "fluent-crm"
-            },
             {
                 "slug": "website-newsletter-subscriber",
                 "title": "Website Newsletter Subscriber",
@@ -1498,80 +1468,14 @@
             },
             {
                 "title": "Data Subject Access Request Form",
+                "key": "dsar",
                 "template": "basic_contact_form",
                 "settings": {
                     "confirmation": {
-                        "messageToShow": "<p>Thank you for your Data Subject Access Request Form submission. We will get in touch with you shortly...</p>"
+                        "messageToShow": "<p>Thank you for your Data Subject Access Request Form submission. We will verify your request and get in touch with you shortly.</p>"
                     },
                     "delete_after_x_days": "yes",
-                    "auto_delete_days": 3650
-                },
-                "crm_feed": {
-                    "list": "data-subject-access-request-form",
-                    "tags": [],
-                    "tag_routers": [
-                        {
-                            "tag": "contractor",
-                            "field": "dataSubjectAccessTypes",
-                            "value": "Contractor"
-                        },
-                        {
-                            "tag": "customer-client",
-                            "field": "dataSubjectAccessTypes",
-                            "value": "Customer"
-                        },
-                        {
-                            "tag": "employee",
-                            "field": "dataSubjectAccessTypes",
-                            "value": "Employee"
-                        },
-                        {
-                            "tag": "supplier",
-                            "field": "dataSubjectAccessTypes",
-                            "value": "Supplier Contact"
-                        },
-                        {
-                            "tag": "website-user",
-                            "field": "dataSubjectAccessTypes",
-                            "value": "Website User"
-                        }
-                    ],
-                    "first_name": "{inputs.names.first_name}",
-                    "last_name": "{inputs.names.last_name}",
-                    "full_name": "{inputs.names}",
-                    "email": "email",
-                    "other_fields": [
-                        {
-                            "item_value": "{inputs.correspondenceAddress.address_line_1}",
-                            "label": "address_line_1"
-                        },
-                        {
-                            "item_value": "{inputs.correspondenceAddress.address_line_2}",
-                            "label": "address_line_2"
-                        },
-                        {
-                            "item_value": "{inputs.correspondenceAddress.city}",
-                            "label": "city"
-                        },
-                        {
-                            "item_value": "{inputs.correspondenceAddress.state}",
-                            "label": "state"
-                        },
-                        {
-                            "item_value": "{inputs.correspondenceAddress.zip}",
-                            "label": "postal_code"
-                        },
-                        {
-                            "item_value": "{inputs.correspondenceAddress.country}",
-                            "label": "country"
-                        },
-                        {
-                            "item_value": "{inputs.phone}",
-                            "label": "phone"
-                        }
-                    ],
-                    "double_opt_in": true,
-                    "force_subscribe": false
+                    "auto_delete_days": 365
                 },
                 "form_fields": {
                     "fields": [
@@ -1584,7 +1488,7 @@
                             },
                             "settings": {
                                 "label": "",
-                                "description": "<h2>GRPR Data Subject Access Request Form</h2>",
+                                "description": "<h2>Data Subject Access Request Form</h2>",
                                 "align": "left",
                                 "conditional_logics": []
                             },
@@ -1610,7 +1514,7 @@
                                 "admin_field_label": "",
                                 "label_placement": "",
                                 "display_type": "",
-                                "help_message": "Who are you requesting for personal data for?",
+                                "help_message": "Who are you requesting personal data for?",
                                 "randomize_options": "no",
                                 "advanced_options": [
                                     {
@@ -1840,8 +1744,8 @@
                                         "id": 0
                                     },
                                     {
-                                        "label": "Forward a copy of personal data to another registered business",
-                                        "value": "Forward a copy of personal data to another registered business",
+                                        "label": "Correct inaccurate personal data",
+                                        "value": "Correct inaccurate personal data",
                                         "calc_value": "",
                                         "image": "",
                                         "id": 1
@@ -1852,6 +1756,27 @@
                                         "calc_value": "",
                                         "image": "",
                                         "id": 2
+                                    },
+                                    {
+                                        "label": "Restrict or object to processing of personal data",
+                                        "value": "Restrict or object to processing of personal data",
+                                        "calc_value": "",
+                                        "image": "",
+                                        "id": 3
+                                    },
+                                    {
+                                        "label": "Forward a copy of personal data to another registered business",
+                                        "value": "Forward a copy of personal data to another registered business",
+                                        "calc_value": "",
+                                        "image": "",
+                                        "id": 4
+                                    },
+                                    {
+                                        "label": "Withdraw consent",
+                                        "value": "Withdraw consent",
+                                        "calc_value": "",
+                                        "image": "",
+                                        "id": 5
                                     }
                                 ],
                                 "calc_value_status": false,
@@ -2590,12 +2515,12 @@
                                 "admin_field_label": "",
                                 "label_placement": "",
                                 "btn_text": "Choose File(s)...",
-                                "help_message": "Alternatively, drag & drop files onto this area.",
+                                "help_message": "Optional. Only upload proof of identity if asked, or leave blank until we confirm what is needed.",
                                 "upload_file_location": "default",
                                 "file_location_type": "follow_global_settings",
                                 "validation_rules": {
                                     "required": {
-                                        "value": true,
+                                        "value": false,
                                         "message": "This field is required",
                                         "global": false,
                                         "global_message": "This field is required"
@@ -2660,12 +2585,12 @@
                                 "admin_field_label": "",
                                 "label_placement": "",
                                 "btn_text": "Choose File(s)...",
-                                "help_message": "Alternatively, drag & drop files onto this area.",
+                                "help_message": "Optional. Only upload proof of address if asked, or leave blank until we confirm what is needed.",
                                 "upload_file_location": "default",
                                 "file_location_type": "follow_global_settings",
                                 "validation_rules": {
                                     "required": {
-                                        "value": true,
+                                        "value": false,
                                         "message": "This field is required",
                                         "global": false,
                                         "global_message": "This field is required"
@@ -2776,78 +2701,6 @@
                                 "template": "inputHidden"
                             },
                             "uniqElKey": "el_1680098714317"
-                        },
-                        {
-                            "index": 0,
-                            "element": "input_hidden",
-                            "attributes": {
-                                "type": "hidden",
-                                "name": "ip",
-                                "value": "{ip}"
-                            },
-                            "settings": {
-                                "admin_field_label": "User IP Address"
-                            },
-                            "editor_options": {
-                                "title": "Hidden Field",
-                                "icon_class": "ff-edit-hidden-field",
-                                "template": "inputHidden"
-                            },
-                            "uniqElKey": "el_1680098747350"
-                        },
-                        {
-                            "index": 0,
-                            "element": "input_hidden",
-                            "attributes": {
-                                "type": "hidden",
-                                "name": "http_referer",
-                                "value": "{http_referer}"
-                            },
-                            "settings": {
-                                "admin_field_label": "Referer"
-                            },
-                            "editor_options": {
-                                "title": "Hidden Field",
-                                "icon_class": "ff-edit-hidden-field",
-                                "template": "inputHidden"
-                            },
-                            "uniqElKey": "el_1680098804176"
-                        },
-                        {
-                            "index": 0,
-                            "element": "input_hidden",
-                            "attributes": {
-                                "type": "hidden",
-                                "name": "browser",
-                                "value": "{browser.name}"
-                            },
-                            "settings": {
-                                "admin_field_label": "Browser"
-                            },
-                            "editor_options": {
-                                "title": "Hidden Field",
-                                "icon_class": "ff-edit-hidden-field",
-                                "template": "inputHidden"
-                            },
-                            "uniqElKey": "el_16800988431010.12253215061291212"
-                        },
-                        {
-                            "index": 0,
-                            "element": "input_hidden",
-                            "attributes": {
-                                "type": "hidden",
-                                "name": "os",
-                                "value": "{browser.platform}"
-                            },
-                            "settings": {
-                                "admin_field_label": "User OS"
-                            },
-                            "editor_options": {
-                                "title": "Hidden Field",
-                                "icon_class": "ff-edit-hidden-field",
-                                "template": "inputHidden"
-                            },
-                            "uniqElKey": "el_16800988811270.5147149216435986"
                         },
                         {
                             "index": 10,
