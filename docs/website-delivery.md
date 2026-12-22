@@ -30,7 +30,9 @@ Task: **How to: Build a Client Website from the Template**.
 8. SEO basics: a Rank Math title and description for each page, alt text on
    pictures, plain slugs, search engines allowed once live.
 9. Check before handover: phone and computer, light and dark, every link, the
-   form, legal pages, **Site Health**.
+   form, legal pages (privacy policy with the client's country and data
+   protection registration if applicable, personal data request workflow, terms
+   and cookies), **Site Health**.
 10. Move the card to **Client review**; **Done** when the client approves.
 
 Done when no template words or keys are left and the client has approved.

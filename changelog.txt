@@ -2,6 +2,9 @@
 
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
+= Unreleased =
+* Fixed (Fluent Forms & Agency starter data, #1834): removed cached-HTML-leaking IP, referrer, browser and OS hidden fields from the Data Subject Access Request Form starter (`starters/fluentform.json`), removed its FluentCRM marketing list feed, reduced automatic entry deletion from 3650 to 365 days, added the `dsar` form key, fixed the `GRPR` and wording typos, added rectification, restriction/objection and withdraw-consent request choices, and made upfront proof-of-identity/address file uploads optional. Updated the Agency handover checklist (`starters/agency.json`, `docs/website-delivery.md`) to check the privacy policy country, data protection registration details and personal data request workflow.
+
 = 1.3.240 =
 * Fixed (Speed, #1833): Redirect to the main address (`SEOProStack_Host_Redirect::verify()`) now accepts canonical 301/308 redirects that preserve its own exact `seoprostack-host-check` query string instead of rejecting them, so `.htaccess` redirects write as intended on Apache and LiteSpeed.
 * Faster (Security, #1833): Block fake script requests now returns 404 before WordPress starts for missing raster images, web fonts and audio/video files outside `wp-admin`, `wp-includes` and `wp-content` (excluding `favicon.ico`) and four root build-manifest probes (`asset-manifest.json`, `build-manifest.json`, `mix-manifest.json`, `webpack-manifest.json`), blocks additional audited anonymous private REST reads (Site Health tests, FluentAuth, core editor routes, Ultimate Multisite and Kadence editor endpoints), and omits those private admin namespaces and routes from the anonymous `/wp-json/` index while keeping authenticated discovery intact.
