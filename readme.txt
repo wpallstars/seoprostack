@@ -5,7 +5,7 @@ Tags: magic login, iframe, schedule posts, auto upload images, admin
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.240
+Stable tag: 1.3.241
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -149,12 +149,12 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.240 =
-* Fixed: Host redirect check, origin burst blocks and Fluent Boards setup task.
+= 1.3.241 =
+* Fixed: DSAR starter privacy, retention, typos and Agency handover check.
 
 Older: `changelog.txt`.
 
 == Upgrade Notice ==
 
-= 1.3.240 =
-Review Block fake script requests for virtual image or REST paths.
+= 1.3.241 =
+DSAR starter removes cached IP/browser fields and FluentCRM feed.
