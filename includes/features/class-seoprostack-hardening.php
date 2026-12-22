@@ -328,9 +328,17 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
     /**
      * Whether fake script probe blocking is switched on.
      *
+     * On multisite, this setting is managed on the main site and applies to
+     * the whole network, so subsites read the main site's stored option
+     * directly without switch_to_blog().
+     *
      * @return bool
      */
     public static function traffic_on() {
+        if (is_multisite() && !is_main_site()) {
+            $main = get_blog_option(get_main_site_id(), SEOProStack_Settings::OPTION, array());
+            return is_array($main) && !empty($main[self::TRAFFIC_KEY]);
+        }
         return (bool) SEOProStack_Settings::get(self::TRAFFIC_KEY);
     }
 
