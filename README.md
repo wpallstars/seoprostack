@@ -7,7 +7,7 @@
 [![CI](https://github.com/wpallstars/seoprostack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wpallstars/seoprostack/actions/workflows/ci.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=wpallstars_seoprostack&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=wpallstars_seoprostack)
 [![License: GPL v3 or later](https://img.shields.io/badge/License-GPL%20v3%20or%20later-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/badge/release-v1.3.239-blue.svg)](https://github.com/wpallstars/seoprostack/releases)
+[![Latest release](https://img.shields.io/badge/release-v1.3.240-blue.svg)](https://github.com/wpallstars/seoprostack/releases)
 
 [![Requires WordPress](https://img.shields.io/badge/WordPress-6.2%2B-21759B.svg?logo=wordpress)](readme.txt)
 [![Tested up to](https://img.shields.io/badge/tested%20up%20to-7.2-21759B.svg?logo=wordpress)](readme.txt)
@@ -33,7 +33,7 @@ Features that are safe on any site start switched on; every other one is a switc
 
 If this saves you time, headaches and costs, feel free to [buy me a coffee](https://buymeacoffee.com/marcusquinn), or whatever you like, to invest in making more things open-source.
 
-Version: 1.3.239
+Version: 1.3.240
 
 <!-- github-only:start -->
 ## Screenshots
@@ -2978,7 +2978,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ## Changelog
 
-### Unreleased
+### 1.3.240
 
 - Fixed (**Redirect to the main address**): accept canonical 301/308 redirects that preserve the exact `seoprostack-host-check` verification query string, so Apache and LiteSpeed write the `.htaccess` redirect rule instead of leaving every bare/www redirect to WordPress (#1833).
 - Faster (**Block fake script requests**): return 404 before WordPress starts for missing static images, fonts and media outside `wp-admin`/`wp-includes`/`wp-content` (excluding `favicon.ico`) and four root build-manifest probes, block additional audited anonymous admin REST reads, and omit those private namespaces from the anonymous `/wp-json/` discovery index (#1833).
