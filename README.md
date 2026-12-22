@@ -2960,6 +2960,10 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ## Changelog
 
+### Unreleased
+
+- Developers: core files synced with WP Plugin Starter commit 1f3bb8d (#1829): `.github/workflows/ci.yml` and `release.yml` use `shivammathur/setup-php` 2.41.0, and `.github/workflows/sonarcloud.yml` uses `SonarSource/sonarqube-scan-action` v9.0.0 (pinned by commit).
+
 ### 1.3.239
 
 - **Block fake script requests** now stops more anonymous requests for private
