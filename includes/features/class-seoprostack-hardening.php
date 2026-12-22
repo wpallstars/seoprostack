@@ -435,7 +435,23 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
         if (!is_array($data)) {
             return $response;
         }
-        $private_namespaces = array(
+        if (isset($data['namespaces']) && is_array($data['namespaces'])) {
+            $data['namespaces'] = array_values(array_diff($data['namespaces'], self::private_rest_namespaces()));
+        }
+        if (isset($data['routes']) && is_array($data['routes'])) {
+            $data['routes'] = self::filter_rest_routes($data['routes']);
+        }
+        $response->set_data($data);
+        return $response;
+    }
+
+    /**
+     * Private REST namespaces omitted from the anonymous discovery index.
+     *
+     * @return string[]
+     */
+    private static function private_rest_namespaces() {
+        return array(
             'wp-site-health/v1',
             'seoproanalytics/v1',
             'wpvulnerability/v1',
@@ -449,47 +465,47 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'fluent-support/v2',
             'fluent-crm/v2',
         );
-        if (isset($data['namespaces']) && is_array($data['namespaces'])) {
-            $data['namespaces'] = array_values(array_diff($data['namespaces'], $private_namespaces));
-        }
-        if (isset($data['routes']) && is_array($data['routes'])) {
-            $prefixes = array(
-                '/wp-site-health/v1',
-                '/seoproanalytics/v1',
-                '/wpvulnerability/v1',
-                '/advanced-db-cleaner/v1',
-                '/rankmath/v1/an',
-                '/kb-design-library/v1',
-                '/kbp-dynamic/v1',
-                '/kb-mailerlite/v1',
-                '/kb-mailchimp/v1',
-                '/kb-getresponse/v1',
-                '/fluent-auth',
-                '/fluent-support/v2',
-                '/fluent-crm/v2',
-            );
-            foreach (array_keys($data['routes']) as $route) {
-                if (!is_string($route)) {
-                    continue;
-                }
-                if (0 === strpos($route, '/fluent-boards/v2') && 0 !== strpos($route, '/fluent-boards/v2/public')) {
-                    unset($data['routes'][$route]);
-                    continue;
-                }
-                if (0 === strpos($route, '/wu/v2') && 0 !== strpos($route, '/wu/v2/auth') && 0 !== strpos($route, '/wu/v2/register')) {
-                    unset($data['routes'][$route]);
-                    continue;
-                }
-                foreach ($prefixes as $prefix) {
-                    if ($route === $prefix || 0 === strpos($route, $prefix . '/')) {
-                        unset($data['routes'][$route]);
-                        break;
-                    }
-                }
+    }
+
+    /**
+     * Remove private route entries from an anonymous REST index route map.
+     *
+     * @param array $routes REST index routes keyed by route path.
+     * @return array
+     */
+    private static function filter_rest_routes(array $routes) {
+        $private = array_merge(
+            array('/rankmath/v1/an', '/fluent-boards/v2', '/wu/v2'),
+            array_map(
+                static function ($ns) {
+                    return '/' . $ns;
+                },
+                self::private_rest_namespaces()
+            )
+        );
+        $public = array('/fluent-boards/v2/public', '/wu/v2/auth', '/wu/v2/register');
+        foreach (array_keys($routes) as $route) {
+            if (is_string($route) && !self::route_matches_prefix($route, $public) && self::route_matches_prefix($route, $private)) {
+                unset($routes[$route]);
             }
         }
-        $response->set_data($data);
-        return $response;
+        return $routes;
+    }
+
+    /**
+     * Whether a REST route matches any prefix exactly or as a path segment.
+     *
+     * @param string   $route    Route path.
+     * @param string[] $prefixes Route prefixes starting with /.
+     * @return bool
+     */
+    private static function route_matches_prefix($route, array $prefixes) {
+        foreach ($prefixes as $prefix) {
+            if ($route === $prefix || 0 === strpos($route, $prefix . '/')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Report local state only. A saved block is not evidence that a firewall is active. */
