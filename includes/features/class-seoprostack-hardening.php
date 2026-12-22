@@ -122,7 +122,7 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
                 'network'     => false,
                 'panel'       => true,
                 'label'       => __('Block fake script requests', 'seoprostack'),
-                'description' => __('Stop fake analytics scripts, missing script and style maps and plain anonymous requests for selected private reports before WordPress starts. Requires Apache or LiteSpeed. Check Options first. Leave off for matching virtual paths or custom API authentication. Applies to the whole network.', 'seoprostack'),
+                'description' => __('Stop fake analytics scripts, missing source maps and plain anonymous requests for missing configuration files or selected private reports before WordPress starts. Requires Apache or LiteSpeed. Check Options first. Leave off for matching virtual paths or custom API authentication. Applies to the whole network.', 'seoprostack'),
                 'reload'      => true,
             ),
         );
@@ -337,16 +337,27 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
      * @return string[]
      */
     public static function traffic_rules() {
-        $private = array(
-            'wp/v2/(plugins|settings)',
+        $reports = array(
+            'wp/v2/(plugins|settings|widget-types|templates|template-parts|font-families)',
             'wp-site-health/v1/directory-sizes',
             'seoprostack/v1/brand-icons',
             'seoproanalytics/v1/(stats|vitals|timeseries|breakdown|realtime|markers|changes|business-profiles|google-business|properties|clicks|search|opportunities|audit|links|indexation|backlinks|inspections|crawl-issues|crawl|coverage|content|change-sets|queue|loop|speed|crawlers|heatmap|page-summary)',
+            'seoproanalytics/v1/(email/log|shares|alerts|backlinks/lists|targets/suggestions|goals|funnels|experiments|ab-tests|targets|targets/queries|demo|owners|indexnow|backlinks/review|backlinks/imports|crawl/imports|connections|crawler)',
             'wpvulnerability/v1/(core|plugins|themes|php|apache|nginx|mariadb|mysql|imagemagick|curl|memcached|redis|sqlite)',
-            'fluent-boards/v2/admin/feature-modules',
+            'rankmath/v1/an/(getKeywordPages|postsOverview|getTrackedKeywords|getTrackedKeywordsRows|getTrackedKeywordSummary|trackedKeywordsOverview|postsRows|inspectionStats|dashboard|keywordsOverview|postsSummary|postsRowsByObjects|keywordsSummary|analyticsSummary|keywordsRows|inspectionResults)',
+            'advanced-db-cleaner/v1/(tables/(get-names|count-not-scanned|count-to-optimize|count-to-repair|count-invalid-prefix)|options/(count-large|count-not-scanned|get-autoload-health|autoload/status)|transients/(count-large|count-not-scanned|count-expired))',
+            'advanced-db-cleaner/v1/((posts|users)-meta/(count-large|count-not-scanned|count-duplicates|count-unused)|post-types/(count-not-scanned|count-large-non-public)|cron-jobs/(count-not-scanned|count-without-action)|system/get-info)',
+        );
+        $admin = array(
+            'kb-design-library/v1/(get|get_all_items|get-all-ai|get_remaining_jobs|get_library|get_library_categories|get_connection|get_local_contexts|get_verticals|get_initial_jobs|get_images|get_image_collections|get_pattern_content|get_remaining_credits|reset)',
+            'fluent-boards/v2/(admin/(feature-modules|general-settings|mcp/status|pages)|tasks/(top-in-boards|task-tabs/config)|notifications/(unread|unread-count)|get-global-notification-settings|get-dashboard-view-settings)',
+            'fluent-boards/v2/(reports/(timesheet|overview|tasks|activity|roadmap)|projects/(user-accessible-boards|user-admin-in-boards|recent-boards|pinned-boards))',
+            'fluent-support/v2/(mailboxes|system-tools/(cron|database|cleanup)|settings/(integration-settings|integration|pages|recaptcha-settings|integration-statuses|fluentcrm-settings|remote-upload-settings|ai-integration|settings-menu|mcp|mcp/config-snippets))',
+            'fluent-crm/v2/(reports/(dashboard-stats|subscribers|email-sents|email-opens|email-clicks|email-unsubs|email-performance|emails)|setting/(double-optin|bounce_configs|auto_subscribe_settings|old_logs|cron_status|db-index-health|rest-keys))',
+            'fluentform/v1/(forms/templates|submissions/(resources|print|all)|logs|logs/filters|mcp/(status|config-snippets)|global-search)',
             'fluentform/v1/report/(overview-chart|revenue-chart|completion-rate|form-stats|heatmap-data|country-heatmap|api-logs|top-performing-forms|subscriptions|payment-types|select-forms|net-revenue|submissions-analysis)',
         );
-        return array(
+        $rules = array(
             '<IfModule mod_rewrite.c>',
             'RewriteEngine On',
             'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
@@ -357,6 +368,9 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
             'RewriteRule ^(wp-content/(plugins|themes)|wp-includes)/.+\.(js|mjs|css)\.map$ - [R=404,L,NC]',
+        );
+        // Keep each directive short. RewriteCond applies only to the very next rule.
+        $anonymous = array(
             'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
             'RewriteCond %{QUERY_STRING} ^$',
             'RewriteCond %{HTTP_COOKIE} ^$',
@@ -366,9 +380,18 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'RewriteCond %{HTTP:X-HTTP-Method-Override} ^$',
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
-            'RewriteRule ^wp-json/(' . implode('|', $private) . ')/?$ - [F,L]',
-            '</IfModule>',
         );
+        // Only these root names. Manifests, service workers and API schemas can be virtual.
+        foreach (array(
+            'RewriteRule ^((config|runtime-config|env|env-config)\.js|(appsettings|config|firebase-config|settings)\.json)$ - [R=404,L]',
+            'RewriteRule ^wp-json/(' . implode('|', $reports) . ')/?$ - [F,L]',
+            'RewriteRule ^wp-json/(' . implode('|', $admin) . ')/?$ - [F,L]',
+        ) as $rule) {
+            $rules   = array_merge($rules, $anonymous);
+            $rules[] = $rule;
+        }
+        $rules[] = '</IfModule>';
+        return $rules;
     }
 
     /** Report local state only. A saved block is not evidence that a firewall is active. */

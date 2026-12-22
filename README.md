@@ -208,7 +208,23 @@ On Apache and LiteSpeed the main site's next admin request adds a marked `SEO Pr
 
 Only GET and HEAD qualify. Real files and directories pass through. The server refuses missing Google Analytics, Tag Manager and Facebook pixel scripts with an external hostname nested in the page path. Missing `.js.map`, `.mjs.map` and `.css.map` files under the root plugin, theme and `wp-includes` directories get a 404. Prefixed multisite asset paths are left to WordPress.
 
-Plain requests to the exact private `/wp-json/` paths shown in Options get a server 403 instead of a WordPress error. These include settings and reports, not public posts, forms, collectors or shared reports. A query string, cookie, Authorization, X-WP-Nonce, X-API-Key or X-HTTP-Method-Override header passes the request to WordPress for its normal permission checks. This saves work, not a substitute for access control. Leave off for custom authentication or virtual maps and check any custom error pages do not start WordPress.
+For plain anonymous requests the server also handles two frequent kinds of probe:
+
+- **404** for eight missing files at the site root: `config.js`,
+  `runtime-config.js`, `env.js`, `env-config.js`, `appsettings.json`,
+  `config.json`, `firebase-config.json` and `settings.json`. Leave the switch
+  off if your site generates one of these addresses without a file. This rule
+  leaves nested paths, service workers, manifests and API schemas alone.
+- **403** for the exact private `/wp-json/` reads shown in Options, including
+  selected dashboard reports, editor tools and plugin settings. The rules do
+  not block whole plugins, public posts, form submissions, collectors, shared
+  reports or webhooks.
+
+For both kinds, a query string, cookie, Authorization, X-WP-Nonce, X-API-Key
+or X-HTTP-Method-Override header passes the request to WordPress for its usual
+permission checks. These rules save work; they do not replace access control.
+Leave off for custom authentication or virtual maps. Check that custom error
+pages do not start WordPress.
 
 The card reports the local write, not whether the server honours it. **Cloudflare and firewall setup** is advice, including for Nginx. The plugin does not change remote rules, collect visitor addresses or request a firewall key. A local refusal still reaches the host. At the edge, protect public page routes against both single-source and distributed bursts, preserve authenticated and service traffic, and monitor uncached responses separately.
 
@@ -2943,6 +2959,12 @@ Deleting the plugin removes its settings (on multisite, every site's and the net
 Deactivating the plugin removes the WebP and AVIF rules from the uploads folder’s `.htaccess` (for every site when network-deactivated), the LiteSpeed request rules and the main address redirects from the site’s `.htaccess` (on multisite, when network-deactivated or deactivated on the main site) and the must-use file of Load plugins only where needed (on multisite, when network-deactivated), and Load the CSS each page uses first's stylesheet records.
 
 ## Changelog
+
+### Unreleased
+
+- **Block fake script requests** now stops more anonymous requests for private
+  dashboards and eight missing configuration files before WordPress starts.
+  Check Options if your site generates configuration files on demand (#1823).
 
 ### 1.3.238
 
