@@ -7,7 +7,7 @@
 [![CI](https://github.com/wpallstars/seoprostack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wpallstars/seoprostack/actions/workflows/ci.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=wpallstars_seoprostack&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=wpallstars_seoprostack)
 [![License: GPL v3 or later](https://img.shields.io/badge/License-GPL%20v3%20or%20later-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/badge/release-v1.3.240-blue.svg)](https://github.com/wpallstars/seoprostack/releases)
+[![Latest release](https://img.shields.io/badge/release-v1.3.241-blue.svg)](https://github.com/wpallstars/seoprostack/releases)
 
 [![Requires WordPress](https://img.shields.io/badge/WordPress-6.2%2B-21759B.svg?logo=wordpress)](readme.txt)
 [![Tested up to](https://img.shields.io/badge/tested%20up%20to-7.2-21759B.svg?logo=wordpress)](readme.txt)
@@ -33,7 +33,7 @@ Features that are safe on any site start switched on; every other one is a switc
 
 If this saves you time, headaches and costs, feel free to [buy me a coffee](https://buymeacoffee.com/marcusquinn), or whatever you like, to invest in making more things open-source.
 
-Version: 1.3.240
+Version: 1.3.241
 
 <!-- github-only:start -->
 ## Screenshots
@@ -2978,7 +2978,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ## Changelog
 
-### Unreleased
+### 1.3.241
 
 - Fixed (Fluent Forms & Agency starter data, #1834): the Data Subject Access Request Form starter now removes visitor IP, referrer, browser and OS hidden fields that page caches could leak, removes the FluentCRM marketing list feed, shortens automatic entry deletion from 10 years to 1 year (365 days), adds the `dsar` form key, fixes the heading and wording typos, adds rectification, restriction/objection and withdraw-consent options, and makes proof-of-identity/address uploads optional. The Agency website-delivery handover checklist now checks the privacy policy country, data protection registration details and personal data request workflow.
 
