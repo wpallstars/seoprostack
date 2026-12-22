@@ -129,6 +129,36 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (null !== self::$config) {
             return self::$config;
         }
+        $config = self::config_values();
+        if ('' === $config['region']) {
+            $host = (string) wp_parse_url($config['endpoint'], PHP_URL_HOST);
+            $suffix = '.r2.cloudflarestorage.com';
+            $config['region'] = substr($host, -strlen($suffix)) === $suffix ? 'auto' : 'us-east-1';
+        }
+        foreach (array('endpoint', 'url') as $key) {
+            if (!self::config_valid_url($config[$key])) {
+                $config['missing'][] = 'SEOPROSTACK_MEDIA_STORAGE_' . strtoupper($key);
+            }
+        }
+        if (preg_match('#(^|/)\.\.?(/|$)#', $config['prefix']) || preg_match('/[\r\n]/', $config['bucket'] . $config['region'] . $config['key_id'])) {
+            $config['missing'][] = 'SEOPROSTACK_MEDIA_STORAGE_PREFIX / BUCKET / REGION / KEY_ID';
+        }
+        $config['missing'] = array_unique($config['missing']);
+        $config['originals_error'] = self::config_originals_error($config);
+        $config['signature'] = hash('sha256', $config['endpoint'] . '\n' . $config['bucket'] . '\n' . $config['prefix']);
+        self::$config = $config;
+        if (!$config['missing'] && (is_admin() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI))) {
+            self::remember_destination($config);
+        }
+        return $config;
+    }
+
+    /**
+     * Read and normalize raw connection constants.
+     *
+     * @return array
+     */
+    private static function config_values() {
         $config = array('missing' => array());
         foreach (array('endpoint', 'region', 'bucket', 'key_id', 'secret', 'url', 'prefix', 'originals_bucket') as $key) {
             $name = 'SEOPROSTACK_MEDIA_STORAGE_' . strtoupper($key);
@@ -144,31 +174,37 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if ('' !== $config['prefix']) {
             $config['prefix'] .= '/';
         }
-        if ('' === $config['region']) {
-            $host = (string) wp_parse_url($config['endpoint'], PHP_URL_HOST);
-            $suffix = '.r2.cloudflarestorage.com';
-            $config['region'] = substr($host, -strlen($suffix)) === $suffix ? 'auto' : 'us-east-1';
-        }
-        foreach (array('endpoint', 'url') as $key) {
-            $parts = wp_parse_url($config[$key]);
-            if (!is_array($parts) || empty($parts['host']) || empty($parts['scheme']) || !in_array($parts['scheme'], array('http', 'https'), true) || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
-                $config['missing'][] = 'SEOPROSTACK_MEDIA_STORAGE_' . strtoupper($key);
-            }
-        }
-        if (preg_match('#(^|/)\.\.?(/|$)#', $config['prefix']) || preg_match('/[\r\n]/', $config['bucket'] . $config['region'] . $config['key_id'])) {
-            $config['missing'][] = 'SEOPROSTACK_MEDIA_STORAGE_PREFIX / BUCKET / REGION / KEY_ID';
-        }
-        $config['missing'] = array_unique($config['missing']);
-        $config['originals_error'] = '';
-        if ('' !== $config['originals_bucket'] && ($config['originals_bucket'] === $config['bucket'] || !preg_match('/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/', $config['originals_bucket']))) {
-            $config['originals_error'] = __('The originals bucket must be a valid, separate private bucket, not the public media bucket.', 'seoprostack');
-        }
-        $config['signature'] = hash('sha256', $config['endpoint'] . '\n' . $config['bucket'] . '\n' . $config['prefix']);
-        self::$config = $config;
-        if (!$config['missing'] && (is_admin() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI))) {
-            self::remember_destination($config);
-        }
         return $config;
+    }
+
+    /**
+     * Whether a configured endpoint or public URL is a clean http(s) origin.
+     *
+     * @param string $url Configured URL.
+     * @return bool
+     */
+    private static function config_valid_url($url) {
+        $parts = wp_parse_url($url);
+        if (!is_array($parts) || empty($parts['host']) || empty($parts['scheme']) || !in_array($parts['scheme'], array('http', 'https'), true)) {
+            return false;
+        }
+        return !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['query']) && !isset($parts['fragment']);
+    }
+
+    /**
+     * Validate the optional private originals bucket setting.
+     *
+     * @param array $config Normalized config values.
+     * @return string Error message, or empty string when valid.
+     */
+    private static function config_originals_error($config) {
+        if ('' === $config['originals_bucket']) {
+            return '';
+        }
+        if ($config['originals_bucket'] === $config['bucket'] || !preg_match('/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/', $config['originals_bucket'])) {
+            return __('The originals bucket must be a valid, separate private bucket, not the public media bucket.', 'seoprostack');
+        }
+        return '';
     }
 
     /**
@@ -308,22 +344,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         $stem = self::numbering_stem((string) $filename);
         $records = '' !== $stem ? self::stem_records($folder, $stem) : null;
         foreach (null !== $records ? $records : self::stored_records() as $values) {
-            foreach (array(self::META, self::REMOVED) as $meta_key) {
-                foreach ($values[$meta_key]['files'] ?? array() as $info) {
-                    $relative = $info['relative'] ?? '';
-                    if (self::safe_relative($relative) && ('.' === dirname($relative) ? '' : dirname($relative)) === $folder) {
-                        $name = wp_basename($relative);
-                        $names[] = $name;
-                        // Core checks exact names with file_exists(), not this list.
-                        // A virtual scaled sibling makes its rendition check reserve
-                        // the original too, even for tiny images with no subsizes.
-                        $extension = pathinfo($name, PATHINFO_EXTENSION);
-                        if ('' !== $extension) {
-                            $names[] = pathinfo($name, PATHINFO_FILENAME) . '-scaled.' . $extension;
-                        }
-                    }
-                }
-            }
+            self::unique_filename_record_names($values, $folder, $names);
         }
         if ('' !== $stem) {
             $length = strlen($stem);
@@ -332,6 +353,33 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             });
         }
         return array_values(array_unique($names));
+    }
+
+    /**
+     * Collect stored filenames in one folder from an attachment's inventory records.
+     *
+     * @param array $values Stored inventory values for one attachment.
+     * @param string $folder Relative uploads folder.
+     * @param string[] $names Collected filenames, appended in place.
+     */
+    private static function unique_filename_record_names($values, $folder, &$names) {
+        foreach (array(self::META, self::REMOVED) as $meta_key) {
+            foreach ($values[$meta_key]['files'] ?? array() as $info) {
+                $relative = $info['relative'] ?? '';
+                if (!self::safe_relative($relative) || ('.' === dirname($relative) ? '' : dirname($relative)) !== $folder) {
+                    continue;
+                }
+                $name = wp_basename($relative);
+                $names[] = $name;
+                // Core checks exact names with file_exists(), not this list.
+                // A virtual scaled sibling makes its rendition check reserve
+                // the original too, even for tiny images with no subsizes.
+                $extension = pathinfo($name, PATHINFO_EXTENSION);
+                if ('' !== $extension) {
+                    $names[] = pathinfo($name, PATHINFO_FILENAME) . '-scaled.' . $extension;
+                }
+            }
+        }
     }
 
     /**
@@ -972,97 +1020,155 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @return bool Whether the index is complete.
      */
     private static function build_urls($start, $budget) {
-        global $wpdb;
         $state = self::urls_state();
         if ((int) ($state['retry'] ?? 0) > time()) {
             return false;
         }
         if ('' === self::urls_table($state)) {
-            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-            $table = $wpdb->prefix . self::URLS;
-            dbDelta("CREATE TABLE {$table} (
-                url binary(32) NOT NULL,
-                post_id bigint(20) unsigned NOT NULL,
-                PRIMARY KEY  (url),
-                KEY post_id (post_id)
-            ) {$wpdb->get_charset_collate()};");
-            if (!self::table_exists($table)) {
-                self::urls_failed();
+            $state = self::build_urls_create_table();
+            if (!$state) {
                 return false;
             }
-            $state = array('schema' => self::URLS_SCHEMA, 'moved' => '', 'indexed' => false);
-            update_option(self::URLS_STATE, $state, false);
         }
         $table = self::urls_table($state);
-        if (SEOPROSTACK_VERSION !== ($state['moved'] ?? '')) {
-            if (SEOPROSTACK_VERSION !== ($state['moving'] ?? '')) {
-                $state['moving'] = SEOPROSTACK_VERSION;
-                $state['cursor'] = '';
-            }
-            $like = $wpdb->esc_like(self::URL_INDEX) . '%';
-            while (self::more_time($start, $budget)) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- bounded page through option_name's unique index.
-                $rows = $wpdb->get_results($wpdb->prepare("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name LIMIT %d", $like, (string) $state['cursor'], self::URLS_MOVE));
-                if (!$rows) {
-                    $state['moved'] = SEOPROSTACK_VERSION;
-                    break;
-                }
-                $moved = 0;
-                $args = array($table);
-                $names = array();
-                foreach ($rows as $row) {
-                    $names[] = $row->option_name;
-                    $hash = substr($row->option_name, strlen(self::URL_INDEX));
-                    if (preg_match('/^[0-9a-f]{64}$/', $hash) && (int) $row->option_value > 0) {
-                        ++$moved;
-                        $args[] = $hash;
-                        $args[] = (int) $row->option_value;
-                    }
-                }
-                $values = implode(',', array_fill(0, max(1, $moved), '(UNHEX(%s), %d)'));
-                // An option was written while the table could not be: it is newer.
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the plugin's own table; $values has two placeholders per moved row.
-                if ($moved && false === $wpdb->query($wpdb->prepare("INSERT INTO %i (url, post_id) VALUES $values ON DUPLICATE KEY UPDATE post_id = VALUES(post_id)", $args))) {
-                    self::urls_failed();
-                    return false;
-                }
-                self::delete_url_options($names);
-                $state['cursor'] = end($names);
-            }
+        if (SEOPROSTACK_VERSION !== ($state['moved'] ?? '') && !self::build_urls_move_options($table, $state, $start, $budget)) {
+            return false;
         }
-        if (SEOPROSTACK_VERSION === ($state['moved'] ?? '') && empty($state['indexed'])) {
-            $before = (int) ($state['before'] ?? PHP_INT_MAX);
-            while (self::more_time($start, $budget)) {
-                $ids = self::inventory_ids(100, $before);
-                if (!$ids) {
-                    $state['indexed'] = true;
-                    break;
-                }
-                foreach (self::handover_records($ids) as $id => $records) {
-                    $record = $records[self::META] ?? null;
-                    if (!is_array($record) || empty($record['signature']) || empty($record['files']) || !is_array($record['files'])) {
-                        continue;
-                    }
-                    foreach (array_chunk(array_map('strval', array_keys($record['files'])), 200) as $chunk) {
-                        $args = array($table);
-                        foreach ($chunk as $key) {
-                            $args[] = hash('sha256', $record['signature'] . $key);
-                            $args[] = (int) $id;
-                        }
-                        // Entries already there were written later, by an upload or a move.
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the plugin's own table; two placeholders per key.
-                        if (false === $wpdb->query($wpdb->prepare('INSERT IGNORE INTO %i (url, post_id) VALUES ' . implode(',', array_fill(0, count($chunk), '(UNHEX(%s), %d)')), $args))) {
-                            self::urls_failed();
-                            return false;
-                        }
-                    }
-                }
-                $before = min($ids);
-            }
-            $state['before'] = $before;
+        if (SEOPROSTACK_VERSION === ($state['moved'] ?? '') && empty($state['indexed']) && !self::build_urls_index_inventories($table, $state, $start, $budget)) {
+            return false;
         }
         update_option(self::URLS_STATE, $state, false);
         return !self::urls_fallback($state) && !empty($state['indexed']);
+    }
+
+    /**
+     * Create the URL index table and initialize its state.
+     *
+     * @return array|false Initialized state, or false on failure.
+     */
+    private static function build_urls_create_table() {
+        global $wpdb;
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        $table = $wpdb->prefix . self::URLS;
+        dbDelta("CREATE TABLE {$table} (
+            url binary(32) NOT NULL,
+            post_id bigint(20) unsigned NOT NULL,
+            PRIMARY KEY  (url),
+            KEY post_id (post_id)
+        ) {$wpdb->get_charset_collate()};");
+        if (!self::table_exists($table)) {
+            self::urls_failed();
+            return false;
+        }
+        $state = array('schema' => self::URLS_SCHEMA, 'moved' => '', 'indexed' => false);
+        update_option(self::URLS_STATE, $state, false);
+        return $state;
+    }
+
+    /**
+     * Move legacy URL index options into the dedicated table within the budget.
+     *
+     * @param string $table URL index table name.
+     * @param array $state Index build state, updated in place.
+     * @param float $start Step start.
+     * @param int $budget Seconds for this step.
+     * @return bool False on database write failure.
+     */
+    private static function build_urls_move_options($table, &$state, $start, $budget) {
+        global $wpdb;
+        if (SEOPROSTACK_VERSION !== ($state['moving'] ?? '')) {
+            $state['moving'] = SEOPROSTACK_VERSION;
+            $state['cursor'] = '';
+        }
+        $like = $wpdb->esc_like(self::URL_INDEX) . '%';
+        while (self::more_time($start, $budget)) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- bounded page through option_name's unique index.
+            $rows = $wpdb->get_results($wpdb->prepare("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name LIMIT %d", $like, (string) $state['cursor'], self::URLS_MOVE));
+            if (!$rows) {
+                $state['moved'] = SEOPROSTACK_VERSION;
+                break;
+            }
+            $moved = 0;
+            $args = array($table);
+            $names = array();
+            foreach ($rows as $row) {
+                $names[] = $row->option_name;
+                $hash = substr($row->option_name, strlen(self::URL_INDEX));
+                if (preg_match('/^[0-9a-f]{64}$/', $hash) && (int) $row->option_value > 0) {
+                    ++$moved;
+                    $args[] = $hash;
+                    $args[] = (int) $row->option_value;
+                }
+            }
+            $values = implode(',', array_fill(0, max(1, $moved), '(UNHEX(%s), %d)'));
+            // An option was written while the table could not be: it is newer.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the plugin's own table; $values has two placeholders per moved row.
+            if ($moved && false === $wpdb->query($wpdb->prepare("INSERT INTO %i (url, post_id) VALUES $values ON DUPLICATE KEY UPDATE post_id = VALUES(post_id)", $args))) {
+                self::urls_failed();
+                return false;
+            }
+            self::delete_url_options($names);
+            $state['cursor'] = end($names);
+        }
+        return true;
+    }
+
+    /**
+     * Backfill inventory URL hashes into the URL index table within the budget.
+     *
+     * @param string $table URL index table name.
+     * @param array $state Index build state, updated in place.
+     * @param float $start Step start.
+     * @param int $budget Seconds for this step.
+     * @return bool False on database write failure.
+     */
+    private static function build_urls_index_inventories($table, &$state, $start, $budget) {
+        global $wpdb;
+        $before = (int) ($state['before'] ?? PHP_INT_MAX);
+        while (self::more_time($start, $budget)) {
+            $ids = self::inventory_ids(100, $before);
+            if (!$ids) {
+                $state['indexed'] = true;
+                break;
+            }
+            foreach (self::handover_records($ids) as $id => $records) {
+                if (!self::build_urls_index_record($table, (int) $id, $records[self::META] ?? null)) {
+                    return false;
+                }
+            }
+            $before = min($ids);
+        }
+        $state['before'] = $before;
+        return true;
+    }
+
+    /**
+     * Insert one attachment inventory's URL hashes into the URL index table.
+     *
+     * @param string $table URL index table name.
+     * @param int $id Attachment ID.
+     * @param mixed $record Inventory metadata record.
+     * @return bool False on database write failure.
+     */
+    private static function build_urls_index_record($table, $id, $record) {
+        global $wpdb;
+        if (!is_array($record) || empty($record['signature']) || empty($record['files']) || !is_array($record['files'])) {
+            return true;
+        }
+        foreach (array_chunk(array_map('strval', array_keys($record['files'])), 200) as $chunk) {
+            $args = array($table);
+            foreach ($chunk as $key) {
+                $args[] = hash('sha256', $record['signature'] . $key);
+                $args[] = $id;
+            }
+            // Entries already there were written later, by an upload or a move.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the plugin's own table; two placeholders per key.
+            if (false === $wpdb->query($wpdb->prepare('INSERT IGNORE INTO %i (url, post_id) VALUES ' . implode(',', array_fill(0, count($chunk), '(UNHEX(%s), %d)')), $args))) {
+                self::urls_failed();
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1319,19 +1425,10 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             return false;
         }
         if ('' === self::originals_table($state)) {
-            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-            $table = $wpdb->prefix . self::ORIGINALS;
-            dbDelta("CREATE TABLE {$table} (
-                name binary(32) NOT NULL,
-                job longtext NOT NULL,
-                PRIMARY KEY  (name)
-            ) {$wpdb->get_charset_collate()};");
-            if (!self::table_exists($table)) {
-                self::originals_failed();
+            $state = self::build_originals_create_table();
+            if (!$state) {
                 return false;
             }
-            $state = array('schema' => self::ORIGINALS_SCHEMA, 'moved' => '');
-            update_option(self::ORIGINALS_STATE, $state, false);
         }
         $table = self::originals_table($state);
         if (SEOPROSTACK_VERSION === ($state['moved'] ?? '')) {
@@ -1343,63 +1440,115 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
                 self::originals_failed();
                 return false;
             }
-        }
-        if (SEOPROSTACK_VERSION !== ($state['moved'] ?? '')) {
-            if (SEOPROSTACK_VERSION !== ($state['moving'] ?? '')) {
-                $state['moving'] = SEOPROSTACK_VERSION;
-                $state['cursor'] = '';
-            }
-            $like = $wpdb->esc_like(self::JOB . 'original_') . '%';
-            while (self::more_time($start, $budget)) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- bounded page through option_name's unique index.
-                $rows = $wpdb->get_results($wpdb->prepare("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name LIMIT %d", $like, (string) $state['cursor'], self::ORIGINALS_MOVE));
-                if ('' !== $wpdb->last_error) {
-                    self::originals_failed();
-                    return false;
-                }
-                if (!$rows) {
-                    $state['moved'] = SEOPROSTACK_VERSION;
-                    break;
-                }
-                $names = array();
-                $last = '';
-                // A tombstone is monotonic: it replaces a row an uploader wrote meanwhile.
-                $groups = array('INSERT IGNORE' => array(), 'INSERT' => array());
-                foreach ($rows as $row) {
-                    $last = $row->option_name;
-                    $hash = self::original_hash($row->option_name);
-                    $job = maybe_unserialize($row->option_value);
-                    if ('' !== $hash && is_array($job)) {
-                        $names[] = $row->option_name;
-                        $groups[!empty($job['delete']) ? 'INSERT' : 'INSERT IGNORE'][] = array($hash, $row->option_value);
-                    }
-                }
-                foreach ($groups as $verb => $items) {
-                    if (!$items) {
-                        continue;
-                    }
-                    $args = array($table);
-                    foreach ($items as $item) {
-                        $args[] = $item[0];
-                        $args[] = $item[1];
-                    }
-                    $values = implode(',', array_fill(0, count($items), '(UNHEX(%s), %s)'));
-                    $tail = 'INSERT' === $verb ? ' ON DUPLICATE KEY UPDATE job = VALUES(job)' : '';
-                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the plugin's own table; $values has two placeholders per inventory.
-                    if (false === self::originals_write($wpdb->prepare("$verb INTO %i (name, job) VALUES $values$tail", $args))) {
-                        return false;
-                    }
-                }
-                if (!self::delete_url_options($names)) {
-                    // Keep the cursor: this page is read again by a later pass.
-                    update_option(self::ORIGINALS_STATE, $state, false);
-                    return false;
-                }
-                $state['cursor'] = $last;
-            }
+        } elseif (!self::build_originals_move_options($table, $state, $start, $budget)) {
+            return false;
         }
         update_option(self::ORIGINALS_STATE, $state, false);
         return !self::originals_fallback($state);
+    }
+
+    /**
+     * Create the kept-originals table and initialize its state.
+     *
+     * @return array|false Initialized state, or false on failure.
+     */
+    private static function build_originals_create_table() {
+        global $wpdb;
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        $table = $wpdb->prefix . self::ORIGINALS;
+        dbDelta("CREATE TABLE {$table} (
+            name binary(32) NOT NULL,
+            job longtext NOT NULL,
+            PRIMARY KEY  (name)
+        ) {$wpdb->get_charset_collate()};");
+        if (!self::table_exists($table)) {
+            self::originals_failed();
+            return false;
+        }
+        $state = array('schema' => self::ORIGINALS_SCHEMA, 'moved' => '');
+        update_option(self::ORIGINALS_STATE, $state, false);
+        return $state;
+    }
+
+    /**
+     * Move legacy kept-original options into the dedicated table within the budget.
+     *
+     * @param string $table Kept-originals table name.
+     * @param array $state Build state, updated in place.
+     * @param float $start Step start.
+     * @param int $budget Seconds for this step.
+     * @return bool False on database or option deletion failure.
+     */
+    private static function build_originals_move_options($table, &$state, $start, $budget) {
+        global $wpdb;
+        if (SEOPROSTACK_VERSION !== ($state['moving'] ?? '')) {
+            $state['moving'] = SEOPROSTACK_VERSION;
+            $state['cursor'] = '';
+        }
+        $like = $wpdb->esc_like(self::JOB . 'original_') . '%';
+        while (self::more_time($start, $budget)) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- bounded page through option_name's unique index.
+            $rows = $wpdb->get_results($wpdb->prepare("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name LIMIT %d", $like, (string) $state['cursor'], self::ORIGINALS_MOVE));
+            if ('' !== $wpdb->last_error) {
+                self::originals_failed();
+                return false;
+            }
+            if (!$rows) {
+                $state['moved'] = SEOPROSTACK_VERSION;
+                break;
+            }
+            $names = array();
+            $last = '';
+            // A tombstone is monotonic: it replaces a row an uploader wrote meanwhile.
+            $groups = array('INSERT IGNORE' => array(), 'INSERT' => array());
+            foreach ($rows as $row) {
+                $last = $row->option_name;
+                $hash = self::original_hash($row->option_name);
+                $job = maybe_unserialize($row->option_value);
+                if ('' !== $hash && is_array($job)) {
+                    $names[] = $row->option_name;
+                    $groups[!empty($job['delete']) ? 'INSERT' : 'INSERT IGNORE'][] = array($hash, $row->option_value);
+                }
+            }
+            if (!self::build_originals_write_groups($table, $groups)) {
+                return false;
+            }
+            if (!self::delete_url_options($names)) {
+                // Keep the cursor: this page is read again by a later pass.
+                update_option(self::ORIGINALS_STATE, $state, false);
+                return false;
+            }
+            $state['cursor'] = $last;
+        }
+        return true;
+    }
+
+    /**
+     * Write grouped kept-original inventory rows into the dedicated table.
+     *
+     * @param string $table Kept-originals table name.
+     * @param array<string,array> $groups Rows keyed by SQL insert verb.
+     * @return bool False on write failure.
+     */
+    private static function build_originals_write_groups($table, $groups) {
+        global $wpdb;
+        foreach ($groups as $verb => $items) {
+            if (!$items) {
+                continue;
+            }
+            $args = array($table);
+            foreach ($items as $item) {
+                $args[] = $item[0];
+                $args[] = $item[1];
+            }
+            $values = implode(',', array_fill(0, count($items), '(UNHEX(%s), %s)'));
+            $tail = 'INSERT' === $verb ? ' ON DUPLICATE KEY UPDATE job = VALUES(job)' : '';
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the plugin's own table; $values has two placeholders per inventory.
+            if (false === self::originals_write($wpdb->prepare("$verb INTO %i (name, job) VALUES $values$tail", $args))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1435,37 +1584,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         $lease = isset($assoc['repair']) ? self::cli_lease() : '';
         $start = microtime(true);
         try {
-            $seen = array();
-            $losers = array();
             $owners = $lease ? get_option(self::JOB . 'collision_owners', array()) : array();
-            $count = 0;
-            foreach (self::stored_records() as $id => $values) {
-                $claims = array();
-                $attached = get_post_meta($id, '_wp_attached_file', true);
-                if (is_string($attached) && '' !== $attached) {
-                    $claims['path:' . $attached] = true;
-                }
-                foreach (array(self::META, self::REMOVED) as $meta_key) {
-                    $record = $values[$meta_key] ?? array();
-                    foreach ($record['files'] ?? array() as $key => $info) {
-                        $claims['object:' . ($record['signature'] ?? '') . ':' . $key] = true;
-                        if (!empty($info['relative'])) {
-                            $claims['path:' . $info['relative']] = true;
-                        }
-                    }
-                }
-                foreach ($claims as $claim => $unused) {
-                    if (isset($seen[$claim])) {
-                        ++$count;
-                        $losers[$id] = true;
-                        $owners[$seen[$claim]][$id] = true;
-                        WP_CLI::log(sprintf('%s: attachments %d, %d; latest upload (presumed owner): %d', $claim, $id, $seen[$claim], $seen[$claim]));
-                    } else {
-                        $seen[$claim] = $id;
-                    }
-                }
-            }
-            WP_CLI::log('Shared paths/keys: ' . $count);
+            $scan = self::scan_collision_claims($owners);
+            WP_CLI::log('Shared paths/keys: ' . $scan['count']);
             if (!$lease) {
                 WP_CLI::log('Read only. Use --repair to rename earlier attachments; no bucket objects will be deleted.');
                 return;
@@ -1474,7 +1595,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             // scan cannot rediscover owners whose losers were already renamed.
             update_option(self::JOB . 'collision_owners', $owners, false);
             self::queue_collision_owners($start);
-            foreach (array_keys($losers) as $id) {
+            foreach (array_keys($scan['losers']) as $id) {
                 if (!self::more_time($start, self::BUDGET)) {
                     WP_CLI::warning('Repair paused at the time budget; repeat collisions --repair.');
                     break;
@@ -1487,6 +1608,56 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
                 self::release($lease);
             }
         }
+    }
+
+    /**
+     * Scan stored attachment records for shared path or object claims.
+     *
+     * @param array $owners Owner-to-loser dependency map, updated in place.
+     * @return array{count:int,losers:array<int,bool>}
+     */
+    private static function scan_collision_claims(&$owners) {
+        $seen = array();
+        $losers = array();
+        $count = 0;
+        foreach (self::stored_records() as $id => $values) {
+            foreach (self::attachment_claims($id, $values) as $claim => $unused) {
+                if (isset($seen[$claim])) {
+                    ++$count;
+                    $losers[$id] = true;
+                    $owners[$seen[$claim]][$id] = true;
+                    WP_CLI::log(sprintf('%s: attachments %d, %d; latest upload (presumed owner): %d', $claim, $id, $seen[$claim], $seen[$claim]));
+                } else {
+                    $seen[$claim] = $id;
+                }
+            }
+        }
+        return array('count' => $count, 'losers' => $losers);
+    }
+
+    /**
+     * Collect all path and object claims held by one attachment.
+     *
+     * @param int $id Attachment ID.
+     * @param array $values Stored inventory records.
+     * @return array<string,bool>
+     */
+    private static function attachment_claims($id, $values) {
+        $claims = array();
+        $attached = get_post_meta($id, '_wp_attached_file', true);
+        if (is_string($attached) && '' !== $attached) {
+            $claims['path:' . $attached] = true;
+        }
+        foreach (array(self::META, self::REMOVED) as $meta_key) {
+            $record = $values[$meta_key] ?? array();
+            foreach ($record['files'] ?? array() as $key => $info) {
+                $claims['object:' . ($record['signature'] ?? '') . ':' . $key] = true;
+                if (!empty($info['relative'])) {
+                    $claims['path:' . $info['relative']] = true;
+                }
+            }
+        }
+        return $claims;
     }
 
     /**
@@ -1557,6 +1728,31 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (!wp_mkdir_p($dir) || !self::within(realpath($dir), realpath($root['dir']))) {
             return 'failed: uploads directory unavailable; unchanged';
         }
+        $renamed = self::collision_rename_map($dir, $attached, $meta, $id);
+        $complete = self::collision_copy_files($files, $attached, $renamed, $dir, $root['dir']);
+        $record = array('signature' => self::config()['signature'], 'files' => array(), 'state' => 'failed', 'collision_source' => array('inventory' => $old, 'removed' => $removed));
+        if (!self::collision_commit_record($id, $start, $generation, $attached, $old, $removed, $record)) {
+            return 'deferred: attachment changed or repair budget expired; repeat collisions --repair';
+        }
+        self::collision_update_meta($id, $folder, $dir, $attached, $meta, $nextgen, $renamed);
+        if (!$complete) {
+            self::collision_failed($id, $record, true);
+            return 'failed: renamed; original local bytes missing or mismatched; re-add this picture. Shared objects untouched';
+        }
+        self::queue($id);
+        return self::upload_attachment($id, $start) ? 'repaired and uploaded under unique names; shared objects untouched' : 'renamed; upload failed, local copies kept';
+    }
+
+    /**
+     * Build unique collision-repair filenames for an attachment and its subsizes.
+     *
+     * @param string $dir Target uploads directory.
+     * @param string $attached Relative attached file path.
+     * @param array $meta Attachment metadata.
+     * @param int $id Attachment ID.
+     * @return array<string,string>
+     */
+    private static function collision_rename_map($dir, $attached, $meta, $id) {
         $names = array(wp_basename($attached));
         if (!empty($meta['original_image'])) {
             $names[] = wp_basename($meta['original_image']);
@@ -1570,34 +1766,116 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             $stem = pathinfo($name, PATHINFO_FILENAME);
             $renamed[$name] = wp_unique_filename($dir, $stem . '-collision-' . $id . '-' . wp_generate_password(8, false, false) . '.' . $extension);
         }
+        return $renamed;
+    }
+
+    /**
+     * Copy verified local bytes to their collision-repair filenames.
+     *
+     * @param array $files Combined inventory file entries.
+     * @param string $attached Relative attached file path.
+     * @param array<string,string> $renamed Original-to-new basename map.
+     * @param string $dir Target uploads directory.
+     * @param string $root_dir Uploads base directory.
+     * @return bool Whether every file (including the main attached file) copied cleanly.
+     */
+    private static function collision_copy_files($files, $attached, $renamed, $dir, $root_dir) {
         $complete = false;
         foreach ($files as $info) {
             if (($info['relative'] ?? '') === $attached) {
                 $complete = true;
             }
         }
+        $real_root = realpath($root_dir);
         foreach ($files as $info) {
             $relative = $info['relative'] ?? '';
-            $name = wp_basename($relative);
-            $new = $renamed[$name] ?? '';
-            foreach (array('webp', 'avif') as $format) {
-                if (isset($renamed[substr($name, 0, -5)]) && substr($name, -5) === '.' . $format) {
-                    $new = $renamed[substr($name, 0, -5)] . '.' . $format;
-                }
-            }
-            $path = self::safe_relative($relative) ? $root['dir'] . '/' . $relative : '';
-            if ('' === $new || !$path || !is_file($path) || !self::within(realpath($path), realpath($root['dir'])) || empty($info['digest']) || !isset($info['size']) || wp_filesize($path) !== (int) $info['size'] || !self::digest_matches($path, $info['digest']) || file_exists($dir . $new) || !copy($path, $dir . $new)) {
+            $new = self::collision_copy_target(wp_basename($relative), $renamed);
+            $path = self::safe_relative($relative) ? $root_dir . '/' . $relative : '';
+            if (!self::collision_copy_one($path, $dir . $new, $new, $real_root, $info)) {
                 $complete = false;
             }
         }
-        $record = array('signature' => self::config()['signature'], 'files' => array(), 'state' => 'failed', 'collision_source' => array('inventory' => $old, 'removed' => $removed));
+        return $complete;
+    }
+
+    /**
+     * Resolve the renamed target filename for a base or nextgen file.
+     *
+     * @param string $name Original basename.
+     * @param array<string,string> $renamed Original-to-new basename map.
+     * @return string
+     */
+    private static function collision_copy_target($name, $renamed) {
+        $new = $renamed[$name] ?? '';
+        foreach (array('webp', 'avif') as $format) {
+            if (isset($renamed[substr($name, 0, -5)]) && substr($name, -5) === '.' . $format) {
+                $new = $renamed[substr($name, 0, -5)] . '.' . $format;
+            }
+        }
+        return $new;
+    }
+
+    /**
+     * Verify local bytes against their inventory digest and copy them to the new path.
+     *
+     * @param string $path Source file path.
+     * @param string $dest Destination file path.
+     * @param string $new New basename.
+     * @param string|false $real_root Realpath of uploads base directory.
+     * @param array $info Inventory file entry.
+     * @return bool
+     */
+    private static function collision_copy_one($path, $dest, $new, $real_root, $info) {
+        if ('' === $new || !$path || !is_file($path) || !self::within(realpath($path), $real_root)) {
+            return false;
+        }
+        if (empty($info['digest']) || !isset($info['size']) || wp_filesize($path) !== (int) $info['size']) {
+            return false;
+        }
+        return self::digest_matches($path, $info['digest']) && !file_exists($dest) && copy($path, $dest);
+    }
+
+    /**
+     * Atomically replace the attachment inventory when unchanged and within budget.
+     *
+     * @param int $id Attachment ID.
+     * @param float $start Repair batch start.
+     * @param mixed $generation Recorded generation marker.
+     * @param string $attached Original attached file path.
+     * @param array $old Previous inventory.
+     * @param array $removed Previous removed inventory.
+     * @param array $record Replacement inventory.
+     * @return bool
+     */
+    private static function collision_commit_record($id, $start, $generation, $attached, $old, $removed, $record) {
         self::fresh($id);
-        if (!self::more_time($start, self::BUDGET) || !self::attachment_exists($id) || get_post_meta($id, self::GENERATION, true) !== $generation || get_post_meta($id, '_wp_attached_file', true) !== $attached || self::fresh_removed($id) !== $removed || !update_post_meta($id, self::META, $record, $old)) {
-            return 'deferred: attachment changed or repair budget expired; repeat collisions --repair';
+        if (!self::more_time($start, self::BUDGET) || !self::attachment_exists($id)) {
+            return false;
+        }
+        if (get_post_meta($id, self::GENERATION, true) !== $generation || get_post_meta($id, '_wp_attached_file', true) !== $attached) {
+            return false;
+        }
+        if (self::fresh_removed($id) !== $removed || !update_post_meta($id, self::META, $record, $old)) {
+            return false;
         }
         if ($removed) {
             delete_post_meta($id, self::REMOVED, $removed);
         }
+        return true;
+    }
+
+    /**
+     * Point attachment metadata and nextgen records at the renamed local files.
+     *
+     * @param int $id Attachment ID.
+     * @param string $folder Relative folder with trailing slash, or empty string.
+     * @param string $dir Absolute target directory.
+     * @param string $attached Original relative attached file path.
+     * @param array $meta Attachment metadata.
+     * @param mixed $nextgen Nextgen metadata.
+     * @param array<string,string> $renamed Original-to-new basename map.
+     */
+    private static function collision_update_meta($id, $folder, $dir, $attached, $meta, $nextgen, $renamed) {
         update_attached_file($id, $dir . $renamed[wp_basename($attached)]);
         $meta['file'] = $folder . $renamed[wp_basename($attached)];
         if (!empty($meta['original_image'])) {
@@ -1618,12 +1896,6 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         }
         wp_update_attachment_metadata($id, $meta);
         delete_post_meta($id, self::LOCAL);
-        if (!$complete) {
-            self::collision_failed($id, $record, true);
-            return 'failed: renamed; original local bytes missing or mismatched; re-add this picture. Shared objects untouched';
-        }
-        self::queue($id);
-        return self::upload_attachment($id, $start) ? 'repaired and uploaded under unique names; shared objects untouched' : 'renamed; upload failed, local copies kept';
     }
 
     /**
@@ -1992,19 +2264,14 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         $one = isset($assoc['attachment']) ? self::cli_restore_target($assoc) : 0;
         $counts = array('adopted' => 0, 'missing' => 0, 'mismatched' => 0, 'failed' => 0, 'deferred' => 0, 'skipped' => 0);
         $dry = isset($assoc['dry-run']);
-        $start = microtime(true);
-        $options = array('migrate' => $migrate, 'dry' => $dry, 'hash' => isset($assoc['verify-hash']), 'start' => $start);
-        $before = PHP_INT_MAX;
+        $options = array('migrate' => $migrate, 'dry' => $dry, 'hash' => isset($assoc['verify-hash']), 'start' => microtime(true));
         // Scalar cursors are ignored by the job runner and removed by uninstall.
         $cursor_name = self::JOB . ($migrate ? 'migratecursor' : 'adoptcursor');
         $signature = self::config()['signature'];
+        $before = PHP_INT_MAX;
         $lease = self::cli_lease();
         try {
-            $saved = get_option($cursor_name);
-            $cursor = is_string($saved) ? explode(':', $saved) : array();
-            if (!$one && !isset($assoc['from-start']) && ($cursor[0] ?? '') === $signature) {
-                $before = max(1, (int) ($cursor[1] ?? PHP_INT_MAX));
-            }
+            $before = self::handover_start_cursor($cursor_name, $signature, $one, $assoc);
             do {
                 $ids = $one ? array($one) : self::inventory_ids(100, $before);
                 if (!self::handover_page($ids, $options, $counts, $limit, $before)) {
@@ -2012,17 +2279,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
                 }
             } while (!$one && $ids);
             if (!$one) {
-                // Revisit deferred/failed records and new uploads on the next pass.
-                if (!$ids || !self::inventory_ids(1, $before)) {
-                    $before = PHP_INT_MAX;
-                }
-                if (!$dry) {
-                    if (PHP_INT_MAX === $before) {
-                        delete_option($cursor_name);
-                    } else {
-                        update_option($cursor_name, $signature . ':' . $before, false);
-                    }
-                }
+                $before = self::handover_save_cursor($cursor_name, $signature, $before, $ids, $dry);
             }
         } finally {
             self::release($lease);
@@ -2031,6 +2288,52 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (!$one) {
             WP_CLI::log('next: ' . (PHP_INT_MAX === $before ? 'start' : 'before ' . $before));
         }
+    }
+
+    /**
+     * Resolve the initial handover paging cursor for this destination.
+     *
+     * @param string $cursor_name Option name for the cursor.
+     * @param string $signature Current destination fingerprint.
+     * @param int $one Single attachment ID, or 0 for a full scan.
+     * @param array $assoc CLI switches.
+     * @return int
+     */
+    private static function handover_start_cursor($cursor_name, $signature, $one, $assoc) {
+        if ($one || isset($assoc['from-start'])) {
+            return PHP_INT_MAX;
+        }
+        $saved = get_option($cursor_name);
+        $cursor = is_string($saved) ? explode(':', $saved) : array();
+        if (($cursor[0] ?? '') !== $signature) {
+            return PHP_INT_MAX;
+        }
+        return max(1, (int) ($cursor[1] ?? PHP_INT_MAX));
+    }
+
+    /**
+     * Persist or reset the handover paging cursor after a scan pass.
+     *
+     * @param string $cursor_name Option name for the cursor.
+     * @param string $signature Current destination fingerprint.
+     * @param int $before Current paging cursor.
+     * @param int[] $ids Last fetched page of attachment IDs.
+     * @param bool $dry Whether this is a dry run.
+     * @return int Final cursor value.
+     */
+    private static function handover_save_cursor($cursor_name, $signature, $before, $ids, $dry) {
+        // Revisit deferred/failed records and new uploads on the next pass.
+        if (!$ids || !self::inventory_ids(1, $before)) {
+            $before = PHP_INT_MAX;
+        }
+        if (!$dry) {
+            if (PHP_INT_MAX === $before) {
+                delete_option($cursor_name);
+            } else {
+                update_option($cursor_name, $signature . ':' . $before, false);
+            }
+        }
+        return $before;
     }
 
     /**
@@ -3335,16 +3638,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         }
         self::schedule(60);
         $watermark = SEOProStack_Watermark_Images::job();
-        $marking   = $ready && $watermark && empty($watermark['ended']);
-        // A concurrent cron-option write can lose the watermark wake-up
-        // (GitHub issue #1147): give it one bounded turn before taking the
-        // storage lease. Under a PHP time limit (a web cron request), uploads
-        // resume on the next storage turn, with their own time budget.
-        if ($marking && !wp_next_scheduled(SEOProStack_Watermark_Images::HOOK)) {
-            SEOProStack_Watermark_Images::run_batch();
-            if ((int) ini_get('max_execution_time') > 0) {
-                return 0;
-            }
+        $marking = $ready && $watermark && empty($watermark['ended']);
+        if (self::run_batch_watermark_turn($marking)) {
+            return 0;
         }
         // Watermark runners take the lease for a moment per picture: wait
         // out such a moment rather than lose the turn.
@@ -3359,40 +3655,71 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         $uploads = null === $upload_cap ? $limit : min($limit, max(1, (int) $upload_cap));
         $attempts = 0;
         try {
-            if ($ready) {
-                // A few seconds a batch until the claim index is complete;
-                // until then the same-path check searches the inventories.
-                // One shared deadline: the three builds together never take
-                // more than five seconds, leaving local copies their turn.
-                self::build_claims($start, 5);
-                // The URL index moves out of wp_options a few seconds a
-                // batch; lookups read the options until it has.
-                self::build_urls($start, 5);
-                // Likewise the kept originals' inventories.
-                self::build_originals($start, 5);
-            } elseif (self::restoring()) {
-                // A pending restore lists kept originals, so their table is built.
-                self::build_originals($start, 5);
-            }
-            // Reserve the first half for local copies: a full upload queue must
-            // never consume their turn. Unused time remains available to uploads.
-            self::local_copies($start, $limit, (int) (self::BUDGET / 2));
-            if ($ready && (int) get_option(self::LOCAL_WAIT, 0) <= time()) {
-                self::heal_scan($start);
-            }
-            if (SEOProStack_Media_Jobs::run_batch()) {
-                return 0;
-            }
-            if (self::original_jobs_due()) {
-                self::original_jobs($uploads, $start);
-            }
-            $attempts = $ready ? self::upload_batch($start, $uploads) : 0;
+            $attempts = self::run_batch_work($ready, $start, $limit, $uploads);
         } finally {
             self::release($lease);
             self::purge_pages();
         }
         self::reschedule();
         return $attempts;
+    }
+
+    /**
+     * Give an unscheduled active watermark job one bounded turn before taking the lease.
+     *
+     * @param bool $marking Whether an active watermark job is running.
+     * @return bool True when a time-limited request should yield the rest of this turn.
+     */
+    private static function run_batch_watermark_turn($marking) {
+        // A concurrent cron-option write can lose the watermark wake-up
+        // (GitHub issue #1147): give it one bounded turn before taking the
+        // storage lease. Under a PHP time limit (a web cron request), uploads
+        // resume on the next storage turn, with their own time budget.
+        if (!$marking || wp_next_scheduled(SEOProStack_Watermark_Images::HOOK)) {
+            return false;
+        }
+        SEOProStack_Watermark_Images::run_batch();
+        return (int) ini_get('max_execution_time') > 0;
+    }
+
+    /**
+     * Run the leased index builds, local-copy steps, original jobs, and uploads.
+     *
+     * @param bool $ready Whether cloud storage is enabled and configured.
+     * @param float $start Batch start time.
+     * @param int $limit Attachment preparation limit.
+     * @param int $uploads Upload attempt limit.
+     * @return int Upload attempts.
+     */
+    private static function run_batch_work($ready, $start, $limit, $uploads) {
+        if ($ready) {
+            // A few seconds a batch until the claim index is complete;
+            // until then the same-path check searches the inventories.
+            // One shared deadline: the three builds together never take
+            // more than five seconds, leaving local copies their turn.
+            self::build_claims($start, 5);
+            // The URL index moves out of wp_options a few seconds a
+            // batch; lookups read the options until it has.
+            self::build_urls($start, 5);
+            // Likewise the kept originals' inventories.
+            self::build_originals($start, 5);
+        } elseif (self::restoring()) {
+            // A pending restore lists kept originals, so their table is built.
+            self::build_originals($start, 5);
+        }
+        // Reserve the first half for local copies: a full upload queue must
+        // never consume their turn. Unused time remains available to uploads.
+        self::local_copies($start, $limit, (int) (self::BUDGET / 2));
+        if ($ready && (int) get_option(self::LOCAL_WAIT, 0) <= time()) {
+            self::heal_scan($start);
+        }
+        if (SEOProStack_Media_Jobs::run_batch()) {
+            return 0;
+        }
+        if (self::original_jobs_due()) {
+            self::original_jobs($uploads, $start);
+        }
+        return $ready ? self::upload_batch($start, $uploads) : 0;
     }
 
     /**
@@ -5279,28 +5606,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             $job = self::original_get($name);
             $previous = $cursor;
             $cursor = $name;
-            if (!is_array($job) || empty($job['record'])) {
-                continue;
-            }
-            $record = $job['record'];
-            if (!empty($job['delete'])) {
-                // The object is in a former private bucket. Leave its durable
-                // tombstone alone: original_client() must never reach there.
-                if (self::foreign_original_delete($record)) {
-                    continue;
-                }
-                $result = self::delete_original($record);
-                $id = (int) ($record['original_attachment'] ?? 0);
-                $current = SEOProStack_Watermark_Images::record($id);
-                if (!is_wp_error($result) && !empty($current['original_delete_failed']) && $current['backup'] === $record['backup']) {
-                    SEOProStack_Watermark_Images::forget($id);
-                }
-            } elseif (($current = SEOProStack_Watermark_Images::record((int) $job['id'])) && ($current['backup'] ?? '') === $record['backup'] && ($current['digest'] ?? '') === $record['digest'] && !empty($current['remote'])) {
-                $result = self::removing() ? self::finish_original($record) : self::ensure_original_local($record);
-            } else {
-                // Never remove a file for a changed attachment's old inventory.
-                continue;
-            }
+            $result = self::original_job_run($job);
             if (is_wp_error($result)) {
                 update_option(self::ERROR, $result->get_error_message(), false);
                 $complete = false;
@@ -5309,6 +5615,49 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             }
         }
         update_option(self::JOB . 'originalcursor', $complete && count($names) < $limit ? '~' : $cursor, false);
+    }
+
+    /**
+     * Execute one kept-original inventory job.
+     *
+     * @param mixed $job Stored original job payload.
+     * @return bool|WP_Error|null
+     */
+    private static function original_job_run($job) {
+        if (!is_array($job) || empty($job['record'])) {
+            return null;
+        }
+        $record = $job['record'];
+        if (!empty($job['delete'])) {
+            return self::original_job_delete($record);
+        }
+        $current = SEOProStack_Watermark_Images::record((int) $job['id']);
+        if (!$current || ($current['backup'] ?? '') !== $record['backup'] || ($current['digest'] ?? '') !== $record['digest'] || empty($current['remote'])) {
+            // Never remove a file for a changed attachment's old inventory.
+            return null;
+        }
+        return self::removing() ? self::finish_original($record) : self::ensure_original_local($record);
+    }
+
+    /**
+     * Execute one kept-original delete tombstone when it belongs to this bucket.
+     *
+     * @param array $record Stored original record.
+     * @return bool|WP_Error|null
+     */
+    private static function original_job_delete($record) {
+        // The object is in a former private bucket. Leave its durable
+        // tombstone alone: original_client() must never reach there.
+        if (self::foreign_original_delete($record)) {
+            return null;
+        }
+        $result = self::delete_original($record);
+        $id = (int) ($record['original_attachment'] ?? 0);
+        $current = SEOProStack_Watermark_Images::record($id);
+        if (!is_wp_error($result) && !empty($current['original_delete_failed']) && $current['backup'] === $record['backup']) {
+            SEOProStack_Watermark_Images::forget($id);
+        }
+        return $result;
     }
 
     /**
@@ -5361,49 +5710,79 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
 
     /** @return array<string,int> CLI-only paged counts through the meta_key index. */
     private static function original_counts() {
-        global $wpdb;
         $counts = array('uploaded' => 0, 'waiting' => 0, 'failed' => 0, 'local removed' => 0, 'deletes for another connection' => 0);
+        self::original_count_attachments($counts);
+        self::original_count_deletes($counts);
+        return $counts;
+    }
+
+    /**
+     * Tally kept-original states across watermark attachment records.
+     *
+     * @param array<string,int> $counts Counters, updated in place.
+     */
+    private static function original_count_attachments(&$counts) {
+        global $wpdb;
         $before = PHP_INT_MAX;
         do {
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- bounded CLI inventory through meta_key.
             $ids = $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id < %d ORDER BY post_id DESC LIMIT 100", SEOProStack_Watermark_Images::META, $before));
             foreach ($ids as $id) {
                 $before = (int) $id;
-                $record = SEOProStack_Watermark_Images::record($before);
-                if (empty($record['backup'])) {
-                    continue;
-                }
-                $delete = self::original_get(self::original_name($record));
-                if (is_array($delete) && !empty($delete['delete']) && self::foreign_original_delete($delete['record'] ?? array())) {
-                    continue;
-                }
-                $state = !empty($record['original_delete_failed']) || ($record['original_state'] ?? '') === 'failed' ? 'failed' : (!empty($record['remote']) ? 'uploaded' : 'waiting');
-                ++$counts[$state];
-                $path = self::kept_original_path($record);
-                if (!empty($record['remote']) && !is_wp_error($path) && !is_file($path)) {
-                    ++$counts['local removed'];
-                }
+                self::original_count_attachment($before, $counts);
             }
         } while ($ids);
+    }
+
+    /**
+     * Tally one attachment's kept-original state.
+     *
+     * @param int $id Attachment ID.
+     * @param array<string,int> $counts Counters, updated in place.
+     */
+    private static function original_count_attachment($id, &$counts) {
+        $record = SEOProStack_Watermark_Images::record($id);
+        if (empty($record['backup'])) {
+            return;
+        }
+        $delete = self::original_get(self::original_name($record));
+        if (is_array($delete) && !empty($delete['delete']) && self::foreign_original_delete($delete['record'] ?? array())) {
+            return;
+        }
+        $failed = !empty($record['original_delete_failed']) || ($record['original_state'] ?? '') === 'failed';
+        $state = $failed ? 'failed' : (!empty($record['remote']) ? 'uploaded' : 'waiting');
+        ++$counts[$state];
+        $path = self::kept_original_path($record);
+        if (!empty($record['remote']) && !is_wp_error($path) && !is_file($path)) {
+            ++$counts['local removed'];
+        }
+    }
+
+    /**
+     * Tally queued kept-original delete jobs.
+     *
+     * @param array<string,int> $counts Counters, updated in place.
+     */
+    private static function original_count_deletes(&$counts) {
         $after = '';
         do {
             $names = self::original_names(100, $after);
             foreach ($names as $name) {
                 $after = $name;
                 $job = self::original_get($name);
-                if (is_array($job) && !empty($job['delete'])) {
-                    if (self::foreign_original_delete($job['record'] ?? array())) {
-                        ++$counts['deletes for another connection'];
-                        continue;
-                    }
-                    $record = SEOProStack_Watermark_Images::record((int) ($job['record']['original_attachment'] ?? 0));
-                    if (empty($record['original_delete_failed'])) {
-                        ++$counts['failed'];
-                    }
+                if (!is_array($job) || empty($job['delete'])) {
+                    continue;
+                }
+                if (self::foreign_original_delete($job['record'] ?? array())) {
+                    ++$counts['deletes for another connection'];
+                    continue;
+                }
+                $record = SEOProStack_Watermark_Images::record((int) ($job['record']['original_attachment'] ?? 0));
+                if (empty($record['original_delete_failed'])) {
+                    ++$counts['failed'];
                 }
             }
         } while ($names);
-        return $counts;
     }
 
     /**
@@ -5475,55 +5854,96 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (!$file || !$root) {
             return array();
         }
-        $meta = wp_get_attachment_metadata($id);
-        $names = array(wp_basename($file));
-        if (is_array($meta)) {
-            if (!empty($meta['original_image'])) {
-                $names[] = wp_basename($meta['original_image']);
-            }
-            foreach (isset($meta['sizes']) ? $meta['sizes'] : array() as $size) {
-                if (!empty($size['file'])) {
-                    $names[] = wp_basename($size['file']);
-                }
-            }
-        }
+        $names = self::attachment_file_names($file, wp_get_attachment_metadata($id));
         $nextgen = get_post_meta($id, '_seoprostack_nextgen', true);
         $files = array();
         $config = self::config();
-        foreach (array_unique($names) as $name) {
-            $paths = array(dirname($file) . '/' . $name);
-            foreach (array('webp', 'avif') as $format) {
-                if (!empty($nextgen['files'][$name][$format]) && $nextgen['files'][$name][$format] > 0 && is_file($paths[0]) && is_file($paths[0] . '.' . $format) && filemtime($paths[0] . '.' . $format) >= filemtime($paths[0])) {
-                    $paths[] = dirname($file) . '/' . $name . '.' . $format;
+        $dir = dirname($file);
+        foreach ($names as $name) {
+            foreach (self::attachment_file_paths($dir, $name, $nextgen) as $path) {
+                $entry = self::attachment_file_entry($path, $root['dir']);
+                if (null !== $entry) {
+                    $files[$config['prefix'] . $entry['relative']] = $entry;
                 }
-            }
-            foreach ($paths as $path) {
-                $real = realpath($path);
-                $base = realpath($root['dir']);
-                if (!$real || !$base || 0 !== strpos(wp_normalize_path($real), wp_normalize_path($base) . '/') || !is_file($path)) {
-                    continue;
-                }
-                $relative = substr(wp_normalize_path($path), strlen($root['dir']) + 1);
-                if (false !== strpos($relative, '../') || false !== strpos($relative, 'seoprostack-originals-')) {
-                    continue;
-                }
-                $type = wp_check_filetype($path);
-                // WordPress before 6.5 does not recognise AVIF extensions.
-                if (substr($path, -5) === '.avif') {
-                    $type['type'] = 'image/avif';
-                }
-                if (empty($type['type']) || 0 !== strpos($type['type'], 'image/')) {
-                    continue;
-                }
-                $bytes = (int) filesize($path);
-                $mtime = (int) filemtime($path);
-                // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- concurrent deletion produces an empty digest and a handled read failure.
-                $digest = $bytes <= self::size_cap() && is_readable($path) ? @hash_file('sha256', $path) : '';
-                $digest = is_string($digest) ? $digest : '';
-                $files[$config['prefix'] . $relative] = array('path' => $path, 'relative' => $relative, 'size' => $bytes, 'mtime' => $mtime, 'type' => $type['type'], 'digest' => $digest, 'version' => $digest);
             }
         }
         return $files;
+    }
+
+    /**
+     * Collect unique basenames belonging to an attachment and its subsizes.
+     *
+     * @param string $file Attached file path.
+     * @param mixed $meta Attachment metadata.
+     * @return string[]
+     */
+    private static function attachment_file_names($file, $meta) {
+        $names = array(wp_basename($file));
+        if (!is_array($meta)) {
+            return $names;
+        }
+        if (!empty($meta['original_image'])) {
+            $names[] = wp_basename($meta['original_image']);
+        }
+        foreach (isset($meta['sizes']) ? $meta['sizes'] : array() as $size) {
+            if (!empty($size['file'])) {
+                $names[] = wp_basename($size['file']);
+            }
+        }
+        return array_unique($names);
+    }
+
+    /**
+     * List the local path for a file plus its registered up-to-date WebP/AVIF copies.
+     *
+     * @param string $dir Attachment directory.
+     * @param string $name File basename.
+     * @param mixed $nextgen Nextgen metadata.
+     * @return string[]
+     */
+    private static function attachment_file_paths($dir, $name, $nextgen) {
+        $base = $dir . '/' . $name;
+        $paths = array($base);
+        foreach (array('webp', 'avif') as $format) {
+            $variant = $base . '.' . $format;
+            if (!empty($nextgen['files'][$name][$format]) && $nextgen['files'][$name][$format] > 0 && is_file($base) && is_file($variant) && filemtime($variant) >= filemtime($base)) {
+                $paths[] = $variant;
+            }
+        }
+        return $paths;
+    }
+
+    /**
+     * Build one validated inventory entry for a local image file within uploads.
+     *
+     * @param string $path Absolute local path.
+     * @param string $root_dir Uploads base directory.
+     * @return array|null
+     */
+    private static function attachment_file_entry($path, $root_dir) {
+        $real = realpath($path);
+        $base = realpath($root_dir);
+        if (!$real || !$base || 0 !== strpos(wp_normalize_path($real), wp_normalize_path($base) . '/') || !is_file($path)) {
+            return null;
+        }
+        $relative = substr(wp_normalize_path($path), strlen($root_dir) + 1);
+        if (false !== strpos($relative, '../') || false !== strpos($relative, 'seoprostack-originals-')) {
+            return null;
+        }
+        $type = wp_check_filetype($path);
+        // WordPress before 6.5 does not recognise AVIF extensions.
+        if (substr($path, -5) === '.avif') {
+            $type['type'] = 'image/avif';
+        }
+        if (empty($type['type']) || 0 !== strpos($type['type'], 'image/')) {
+            return null;
+        }
+        $bytes = (int) filesize($path);
+        $mtime = (int) filemtime($path);
+        // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- concurrent deletion produces an empty digest and a handled read failure.
+        $digest = $bytes <= self::size_cap() && is_readable($path) ? @hash_file('sha256', $path) : '';
+        $digest = is_string($digest) ? $digest : '';
+        return array('path' => $path, 'relative' => $relative, 'size' => $bytes, 'mtime' => $mtime, 'type' => $type['type'], 'digest' => $digest, 'version' => $digest);
     }
 
     /**
@@ -5859,19 +6279,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @return bool|array Final result, or the upload context.
      */
     private static function upload_prepare($id) {
-        // A killed re-mark may leave clean intermediate sizes on disk. Never
-        // publish them, even after its batch lease expires or the job stops.
-        wp_cache_delete($id, 'post_meta');
-        $watermark = SEOProStack_Watermark_Images::record($id);
-        if (!empty($watermark['remark_pending']) || SEOProStack_Watermark_Images::mark_queued($id)) {
-            return false;
-        }
-        $inventory = get_post_meta($id, self::META, true);
-        if (is_array($inventory) && !empty($inventory['files']) && isset($inventory['signature']) && $inventory['signature'] !== self::config()['signature']) {
-            self::upload_visit_handover($id, $inventory);
-            return false;
-        }
-        if (!self::ready() || 0 !== strpos((string) get_post_mime_type($id), 'image/') || self::removed_elsewhere($id)) {
+        if (!self::upload_prepare_allowed($id)) {
             return false;
         }
         self::forget($id);
@@ -5919,6 +6327,28 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         self::client(); // Loads the lazily included S3 client before grouping.
         $groups = iterator_to_array(SEOProStack_S3_Client::file_groups($files, self::concurrency(), self::group_byte_cap()), false);
         return compact('config', 'generation', 'old', 'attempt', 'job', 'record', 'pending', 'files', 'groups');
+    }
+
+    /**
+     * Check whether an attachment is eligible to start an upload attempt now.
+     *
+     * @param int $id Attachment ID.
+     * @return bool
+     */
+    private static function upload_prepare_allowed($id) {
+        // A killed re-mark may leave clean intermediate sizes on disk. Never
+        // publish them, even after its batch lease expires or the job stops.
+        wp_cache_delete($id, 'post_meta');
+        $watermark = SEOProStack_Watermark_Images::record($id);
+        if (!empty($watermark['remark_pending']) || SEOProStack_Watermark_Images::mark_queued($id)) {
+            return false;
+        }
+        $inventory = get_post_meta($id, self::META, true);
+        if (is_array($inventory) && !empty($inventory['files']) && isset($inventory['signature']) && $inventory['signature'] !== self::config()['signature']) {
+            self::upload_visit_handover($id, $inventory);
+            return false;
+        }
+        return self::ready() && 0 === strpos((string) get_post_mime_type($id), 'image/') && !self::removed_elsewhere($id);
     }
 
     /**
@@ -6794,6 +7224,26 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if ($config['originals_error']) {
             echo '<p>' . esc_html($config['originals_error']) . '</p>';
         }
+        self::panel_constants_list();
+        foreach (self::destination_labels() as $label) {
+            echo '<p>' . esc_html($label) . '</p>';
+        }
+        if (is_ssl() && 'https' !== wp_parse_url($config['url'], PHP_URL_SCHEME)) {
+            echo '<p>' . esc_html__('Use an HTTPS public storage address to avoid mixed content.', 'seoprostack') . '</p>';
+        }
+        self::panel_queue($config);
+        self::panel_connection_test();
+        $error = get_option(self::ERROR, '');
+        if (is_string($error) && $error) {
+            echo '<p>' . esc_html($error) . '</p>';
+        }
+        echo '</div>';
+    }
+
+    /**
+     * Render the list of media storage constant states without exposing values.
+     */
+    private static function panel_constants_list() {
         echo '<ul>';
         foreach (array('ENDPOINT', 'REGION', 'BUCKET', 'KEY_ID', 'SECRET', 'URL', 'PREFIX') as $suffix) {
             $name = 'SEOPROSTACK_MEDIA_STORAGE_' . $suffix;
@@ -6802,25 +7252,20 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             echo '<li><code>' . esc_html($name) . '</code>: ' . esc_html($status) . '</li>';
         }
         echo '</ul>';
-        foreach (self::destination_labels() as $label) {
-            echo '<p>' . esc_html($label) . '</p>';
+    }
+
+    /**
+     * Render the cached connection probe message and test button when ready.
+     */
+    private static function panel_connection_test() {
+        if (!self::ready()) {
+            return;
         }
-        if (is_ssl() && 'https' !== wp_parse_url($config['url'], PHP_URL_SCHEME)) {
-            echo '<p>' . esc_html__('Use an HTTPS public storage address to avoid mixed content.', 'seoprostack') . '</p>';
+        $test = get_transient(self::TEST);
+        if (is_array($test) && isset($test['connection'], $test['message']) && is_string($test['connection']) && hash_equals(self::test_id(), $test['connection'])) {
+            echo '<p>' . esc_html($test['message']) . '</p>';
         }
-        self::panel_queue($config);
-        if (self::ready()) {
-            $test = get_transient(self::TEST);
-            if (is_array($test) && isset($test['connection'], $test['message']) && is_string($test['connection']) && hash_equals(self::test_id(), $test['connection'])) {
-                echo '<p>' . esc_html($test['message']) . '</p>';
-            }
-            echo '<p><a class="button" href="' . esc_url(wp_nonce_url(admin_url('admin-post.php?action=seoprostack_storage_test'), 'seoprostack_storage_test')) . '">' . esc_html__('Test connection', 'seoprostack') . '</a></p>';
-        }
-        $error = get_option(self::ERROR, '');
-        if (is_string($error) && $error) {
-            echo '<p>' . esc_html($error) . '</p>';
-        }
-        echo '</div>';
+        echo '<p><a class="button" href="' . esc_url(wp_nonce_url(admin_url('admin-post.php?action=seoprostack_storage_test'), 'seoprostack_storage_test')) . '">' . esc_html__('Test connection', 'seoprostack') . '</a></p>';
     }
 
     /**
@@ -6970,6 +7415,16 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (!self::ready()) {
             WP_CLI::error('Switch on Media in cloud storage and set its constants first.');
         }
+        self::cli_dispatch_ready($action, $assoc);
+    }
+
+    /**
+     * Dispatch CLI actions that require cloud storage to be enabled and configured.
+     *
+     * @param string $action CLI action name.
+     * @param array $assoc Named arguments.
+     */
+    private static function cli_dispatch_ready($action, $assoc) {
         if ('adopt' === $action || 'migrate' === $action) {
             self::cli_handover($assoc, 'migrate' === $action);
             return;
@@ -6993,47 +7448,17 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if ('upload' !== $action) {
             WP_CLI::error('Use status, test, upload, restore, adopt, migrate, collisions, forget-previous, purge-deleted or url-index.');
         }
+        self::cli_upload($assoc);
+    }
+
+    /**
+     * Run a bounded CLI upload batch, optionally retrying failed work immediately.
+     *
+     * @param array $assoc Named arguments.
+     */
+    private static function cli_upload($assoc) {
         $limit = isset($assoc['limit']) ? max(1, min(1000, (int) $assoc['limit'])) : 10;
-        $retry_ids = array();
-        if (isset($assoc['retry-failed'])) {
-            update_option(self::JOB . 'originalcursor', '', false);
-            $retry_ids = self::retry_stranded($limit);
-            foreach (self::jobs($limit, '', 'retry_') as $name) {
-                $job = get_option($name);
-                if (is_array($job) && 'retry' === $job['kind'] && $job['signature'] === self::config()['signature']) {
-                    $id = (int) $job['id'];
-                    $record = get_post_meta($id, self::META, true);
-                    if (count($retry_ids) < $limit && empty($record['collision_refused']) && !self::removed_elsewhere($id)) {
-                        $retry_ids[] = $id;
-                    }
-                } elseif (is_array($job) && 'original_retry' === $job['kind'] && $job['signature'] === self::config()['signature']) {
-                    $job['next'] = 0;
-                    update_option($name, $job, false);
-                }
-            }
-            // This connection's failed remote deletions are due now, too, so
-            // fixed credentials also clear them (and the last error) at once.
-            // Each is one small request, so all of them, a page at a time.
-            $after = '';
-            do {
-                $names = self::jobs(200, $after, 'delete_' . self::config()['signature'] . '_');
-                foreach ($names as $name) {
-                    $after = $name;
-                    $job = get_option($name);
-                    if (is_array($job) && isset($job['next']) && $job['next'] > time()) {
-                        $job['next'] = 0;
-                        update_option($name, $job, false);
-                    }
-                }
-            } while ($names);
-            delete_option(self::CURSOR);
-            // Local copies kept after a failed check, and pictures whose
-            // restore failed, are looked at again.
-            self::forget_kept_marks();
-            delete_metadata('post', 0, self::STUCK, '', true);
-            delete_option(self::LOCAL_WAIT);
-            delete_transient(self::COUNTS);
-        }
+        $retry_ids = isset($assoc['retry-failed']) ? self::cli_prepare_retry_failed($limit) : array();
         $retries = self::cli_retry_uploads($retry_ids);
         $limit -= $retries['retried'];
         // Use the same lock, budget and watermark guard as cron.
@@ -7057,6 +7482,66 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             return;
         }
         WP_CLI::success('Batch finished; remaining pictures continue in the background.');
+    }
+
+    /**
+     * Reset back-offs and collect failed attachment IDs for immediate CLI retry.
+     *
+     * @param int $limit Maximum attachments to collect.
+     * @return int[]
+     */
+    private static function cli_prepare_retry_failed($limit) {
+        $signature = self::config()['signature'];
+        update_option(self::JOB . 'originalcursor', '', false);
+        $retry_ids = self::retry_stranded($limit);
+        foreach (self::jobs($limit, '', 'retry_') as $name) {
+            $job = get_option($name);
+            if (!is_array($job) || ($job['signature'] ?? '') !== $signature) {
+                continue;
+            }
+            if ('retry' === $job['kind']) {
+                $id = (int) $job['id'];
+                $record = get_post_meta($id, self::META, true);
+                if (count($retry_ids) < $limit && empty($record['collision_refused']) && !self::removed_elsewhere($id)) {
+                    $retry_ids[] = $id;
+                }
+            } elseif ('original_retry' === $job['kind']) {
+                $job['next'] = 0;
+                update_option($name, $job, false);
+            }
+        }
+        self::cli_reset_delete_backoff($signature);
+        delete_option(self::CURSOR);
+        // Local copies kept after a failed check, and pictures whose
+        // restore failed, are looked at again.
+        self::forget_kept_marks();
+        delete_metadata('post', 0, self::STUCK, '', true);
+        delete_option(self::LOCAL_WAIT);
+        delete_transient(self::COUNTS);
+        return $retry_ids;
+    }
+
+    /**
+     * Clear back-off timestamps on failed remote deletions for the current connection.
+     *
+     * @param string $signature Current destination fingerprint.
+     */
+    private static function cli_reset_delete_backoff($signature) {
+        // This connection's failed remote deletions are due now, too, so
+        // fixed credentials also clear them (and the last error) at once.
+        // Each is one small request, so all of them, a page at a time.
+        $after = '';
+        do {
+            $names = self::jobs(200, $after, 'delete_' . $signature . '_');
+            foreach ($names as $name) {
+                $after = $name;
+                $job = get_option($name);
+                if (is_array($job) && isset($job['next']) && $job['next'] > time()) {
+                    $job['next'] = 0;
+                    update_option($name, $job, false);
+                }
+            }
+        } while ($names);
     }
 
     /**
@@ -7487,10 +7972,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         $client = $execute ? self::client() : null;
         $cursor_name = self::JOB . 'purge_cursor';
         $scope_key = hash('sha256', (string) wp_json_encode(array($signature, $scope['mode'], $scope['attachment'], $scope['prefix'])));
-        $saved_cursor = $execute ? get_option($cursor_name, array()) : array();
-        $resumed = is_array($saved_cursor) && ($saved_cursor['scope'] ?? '') === $scope_key && is_string($saved_cursor['after'] ?? null) && '' !== $saved_cursor['after'];
-        $start_after = $resumed ? $saved_cursor['after'] : '';
-        $had_skipped = $resumed && !empty($saved_cursor['had_skipped']);
+        list($start_after, $had_skipped) = self::purge_deleted_load_cursor($cursor_name, $scope_key, $execute);
         $state = array(
             'matched' => 0,
             'deleted' => 0,
@@ -7507,38 +7989,81 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         } else {
             self::purge_deleted_scan($scope['prefix'], $signature, $bucket_prefix, $limit, $client, $start, $state);
             if ($execute && !empty($state['deleted_keys'])) {
-                if (self::prune_deleted_archives($signature, $state['deleted_keys'], $start)) {
-                    foreach ($state['deleted_keys'] as $delete_name) {
-                        delete_option($delete_name);
-                    }
-                } else {
-                    $state['paused'] = true;
-                    $state['more'] = true;
-                    $state['cursor'] = $start_after;
-                }
+                self::purge_deleted_finish_scan($signature, $start, $start_after, $state);
             }
         }
 
         if ($execute) {
-            if ($state['more'] && '' !== $state['cursor']) {
-                update_option(
-                    $cursor_name,
-                    array(
-                        'scope' => $scope_key,
-                        'after' => $state['cursor'],
-                        'had_skipped' => $had_skipped || $state['skipped_claimed'] > 0 || $state['failed'] > 0,
-                    ),
-                    false
-                );
-            } else {
-                delete_option($cursor_name);
-                if ($had_skipped) {
-                    $state['more'] = true;
-                }
-            }
+            self::purge_deleted_save_cursor($cursor_name, $scope_key, $had_skipped, $state);
         }
 
         return self::cli_purge_deleted_summary($scope, $signature, $execute, $state);
+    }
+
+    /**
+     * Load the saved purge-deleted resume cursor when executing the same scope.
+     *
+     * @param string $cursor_name Option name for the cursor.
+     * @param string $scope_key Scope fingerprint.
+     * @param bool $execute Whether deletions are being executed.
+     * @return array{0:string,1:bool} Start cursor and whether earlier pages skipped items.
+     */
+    private static function purge_deleted_load_cursor($cursor_name, $scope_key, $execute) {
+        if (!$execute) {
+            return array('', false);
+        }
+        $saved = get_option($cursor_name, array());
+        if (!is_array($saved) || ($saved['scope'] ?? '') !== $scope_key || !is_string($saved['after'] ?? null) || '' === $saved['after']) {
+            return array('', false);
+        }
+        return array($saved['after'], !empty($saved['had_skipped']));
+    }
+
+    /**
+     * Prune archived inventories for deleted keys and remove their delete-job options.
+     *
+     * @param string $signature Current destination fingerprint.
+     * @param float $start Batch start time.
+     * @param string $start_after Starting cursor for retry if pruning pauses.
+     * @param array $state Counters and cursor state, updated in place.
+     */
+    private static function purge_deleted_finish_scan($signature, $start, $start_after, &$state) {
+        if (self::prune_deleted_archives($signature, $state['deleted_keys'], $start)) {
+            foreach ($state['deleted_keys'] as $delete_name) {
+                delete_option($delete_name);
+            }
+            return;
+        }
+        $state['paused'] = true;
+        $state['more'] = true;
+        $state['cursor'] = $start_after;
+    }
+
+    /**
+     * Persist or clear the purge-deleted resume cursor after an execution pass.
+     *
+     * @param string $cursor_name Option name for the cursor.
+     * @param string $scope_key Scope fingerprint.
+     * @param bool $had_skipped Whether earlier pages had skipped or failed items.
+     * @param array $state Counters and cursor state, updated in place.
+     */
+    private static function purge_deleted_save_cursor($cursor_name, $scope_key, $had_skipped, &$state) {
+        if ($state['more'] && '' !== $state['cursor']) {
+            update_option(
+                $cursor_name,
+                array(
+                    'scope' => $scope_key,
+                    'after' => $state['cursor'],
+                    'had_skipped' => $had_skipped || $state['skipped_claimed'] > 0 || $state['failed'] > 0,
+                ),
+                false
+            );
+            return;
+        }
+        delete_option($cursor_name);
+        if ($had_skipped) {
+            $state['more'] = true;
+        }
     }
 
     /**
