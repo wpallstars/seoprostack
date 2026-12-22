@@ -6884,17 +6884,19 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
     }
 
     /**
-     * Inspect, test, upload a bounded batch, or bring removed files back.
+     * Inspect, test, upload a bounded batch, bring removed files back, or
+     * purge queued deleted-attachment objects.
      *
      * ## OPTIONS
      *
      * <action>
      * : status, test, upload, restore, adopt, migrate, collisions,
-     * forget-previous or url-index (move the URL index and the kept originals'
-     * inventories out of wp_options now).
+     * forget-previous, purge-deleted or url-index (move the URL index and the
+     * kept originals' inventories out of wp_options now).
      *
      * [--limit=<n>]
-     * : Most attachments to upload (default 10).
+     * : Most attachments to upload (default 10), or most queued deleted objects
+     * for purge-deleted (default 100, max 1000).
      *
      * [--retry-failed]
      * : Retry failed attachments and remote deletions without waiting for
@@ -6902,12 +6904,20 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      *
      * [--attachment=<id>]
      * : restore: bring back one attachment's removed files.
+     * purge-deleted: target one deleted attachment's archived objects.
+     *
+     * [--prefix=<prefix>]
+     * : purge-deleted: target queued deleted objects whose key starts with
+     * this prefix.
      *
      * [--all]
      * : restore: bring back every removed file on this site.
+     * purge-deleted: target all queued deleted objects for the current
+     * destination.
      *
      * [--dry-run]
      * : adopt/migrate: inspect without uploading or relabelling.
+     * purge-deleted: preview matching objects without deleting.
      *
      * [--verify-hash]
      * : adopt: also GET each object and compare its SHA-256.
@@ -6920,6 +6930,8 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      *
      * [--delete-objects]
      * : forget-previous: explicitly delete archived previous objects.
+     * purge-deleted: explicitly delete matching queued objects from the current
+     * bucket (read-only preview without this flag).
      *
      * [--repair]
      * : collisions: rename earlier attachments, copying only verified local bytes.
@@ -6956,6 +6968,10 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             self::cli_forget_previous($assoc);
             return;
         }
+        if ('purge-deleted' === $action) {
+            self::cli_purge_deleted($assoc);
+            return;
+        }
         if ('test' === $action) {
             $result = self::test_connection();
             if (is_wp_error($result)) {
@@ -6965,7 +6981,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             return;
         }
         if ('upload' !== $action) {
-            WP_CLI::error('Use status, test, upload, restore, adopt, migrate, collisions, forget-previous or url-index.');
+            WP_CLI::error('Use status, test, upload, restore, adopt, migrate, collisions, forget-previous, purge-deleted or url-index.');
         }
         $limit = isset($assoc['limit']) ? max(1, min(1000, (int) $assoc['limit'])) : 10;
         $retry_ids = array();
@@ -7121,8 +7137,11 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         foreach (self::counts() as $state => $count) {
             WP_CLI::log($state . ': ' . $count);
         }
-        self::cli_watermark_wait();
         $config = self::config();
+        if (empty($config['missing'])) {
+            WP_CLI::log('deleted queued: ' . self::queued_delete_count($config['signature']));
+        }
+        self::cli_watermark_wait();
         WP_CLI::log('Originals bucket: ' . ($config['originals_bucket'] ?: 'not configured (originals stay local)'));
         WP_CLI::log($config['originals_error']);
         foreach (self::original_counts() as $state => $count) {
@@ -7363,5 +7382,337 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             }
         }
         return $before;
+    }
+
+    /**
+     * Count queued deleted-attachment object jobs for one destination signature.
+     *
+     * @param string $signature Destination fingerprint.
+     * @return int
+     */
+    private static function queued_delete_count($signature) {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- bounded COUNT through option_name's unique index.
+        return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like(self::JOB . 'delete_' . $signature . '_') . '%'));
+    }
+
+    /**
+     * Explicitly preview or purge queued deleted-attachment objects from the
+     * current bucket. Automatic cron jobs never execute delete jobs.
+     *
+     * @param array $assoc CLI switches.
+     */
+    private static function cli_purge_deleted($assoc) {
+        $scope = self::cli_purge_deleted_scope($assoc);
+        $limit = isset($assoc['limit']) ? max(1, min(1000, (int) $assoc['limit'])) : 100;
+        $execute = isset($assoc['delete-objects']) && !isset($assoc['dry-run']);
+
+        if (!$execute) {
+            self::purge_deleted_run($scope, $limit, false);
+            return;
+        }
+
+        $lease = self::cli_lease();
+        try {
+            self::purge_deleted_run($scope, $limit, true);
+        } finally {
+            self::release($lease);
+        }
+    }
+
+    /**
+     * Validate and parse the explicit scope for purge-deleted.
+     *
+     * @param array $assoc CLI switches.
+     * @return array{mode:string,attachment:int,prefix:string}
+     */
+    private static function cli_purge_deleted_scope($assoc) {
+        $has_attachment = isset($assoc['attachment']);
+        $has_prefix = isset($assoc['prefix']);
+        $has_all = isset($assoc['all']);
+        $count = (int) $has_attachment + (int) $has_prefix + (int) $has_all;
+
+        if (0 === $count) {
+            WP_CLI::error('Specify an explicit scope: --attachment=<id>, --prefix=<key-prefix>, or --all.');
+        }
+        if ($count > 1) {
+            WP_CLI::error('Use only one scope flag: --attachment=<id>, --prefix=<key-prefix>, or --all.');
+        }
+
+        if ($has_attachment) {
+            $raw = (string) $assoc['attachment'];
+            if (!ctype_digit($raw) || (int) $raw <= 0) {
+                WP_CLI::error('Use a positive integer for --attachment=<id>.');
+            }
+            return array('mode' => 'attachment', 'attachment' => (int) $raw, 'prefix' => '');
+        }
+
+        if ($has_prefix) {
+            $prefix = is_string($assoc['prefix']) ? $assoc['prefix'] : '';
+            if ('' === $prefix || '/' === $prefix[0] || false !== strpos($prefix, '..') || false !== strpos($prefix, '\\') || 0 !== preg_match('/[\x00-\x1f]/', $prefix)) {
+                WP_CLI::error('Use a non-empty key prefix without a leading slash, "..", backslashes, or control characters.');
+            }
+            return array('mode' => 'prefix', 'attachment' => 0, 'prefix' => $prefix);
+        }
+
+        return array('mode' => 'all', 'attachment' => 0, 'prefix' => '');
+    }
+
+    /**
+     * Execute or preview queued deletions for the current connection.
+     *
+     * @param array{mode:string,attachment:int,prefix:string} $scope Validated scope.
+     * @param int $limit Maximum matching objects to process.
+     * @param bool $execute True to delete objects and options; false for read-only preview.
+     */
+    private static function purge_deleted_run($scope, $limit, $execute) {
+        $config = self::config();
+        $signature = $config['signature'];
+        $bucket_prefix = $config['prefix'];
+        $start = microtime(true);
+        $client = $execute ? self::client() : null;
+        $state = array(
+            'matched' => 0,
+            'deleted' => 0,
+            'skipped_claimed' => 0,
+            'failed' => 0,
+            'paused' => false,
+            'more' => false,
+            'deleted_keys' => array(),
+        );
+
+        if ('attachment' === $scope['mode']) {
+            self::purge_deleted_attachment($scope['attachment'], $signature, $bucket_prefix, $limit, $client, $start, $state);
+        } else {
+            self::purge_deleted_scan($scope['prefix'], $signature, $bucket_prefix, $limit, $client, $start, $state);
+            if ($execute && !empty($state['deleted_keys'])) {
+                self::prune_deleted_archives($signature, $state['deleted_keys'], $start);
+            }
+        }
+
+        self::cli_purge_deleted_summary($scope, $signature, $execute, $state);
+    }
+
+    /**
+     * Process queued deletions for one deleted attachment's archive inventory.
+     *
+     * @param int $attachment_id Deleted attachment ID.
+     * @param string $signature Current destination fingerprint.
+     * @param string $bucket_prefix Configured bucket prefix (empty or ending with /).
+     * @param int $limit Maximum matching objects to process.
+     * @param SEOProStack_S3_Client|null $client S3 client when executing, null for preview.
+     * @param float $start Execution start timestamp.
+     * @param array $state Running counters and flags.
+     */
+    private static function purge_deleted_attachment($attachment_id, $signature, $bucket_prefix, $limit, $client, $start, &$state) {
+        $archive_name = self::JOB . 'archive_' . $signature . '_' . $attachment_id;
+        $record = get_option($archive_name);
+        if (!is_array($record) || empty($record['files']) || !is_array($record['files'])) {
+            WP_CLI::log(sprintf('No archived deletion inventory exists for attachment %d on the current connection.', $attachment_id));
+            return;
+        }
+
+        $processed = 0;
+        foreach ($record['files'] as $key => $info) {
+            $key = (string) $key;
+            $delete_name = self::delete_job_name($signature, $key);
+            $job = get_option($delete_name);
+            if (!is_array($job) || 'delete' !== ($job['kind'] ?? '') || ($job['signature'] ?? '') !== $signature) {
+                continue;
+            }
+            if ($processed >= $limit) {
+                $state['more'] = true;
+                break;
+            }
+            if ($client && !self::more_time($start, 180)) {
+                $state['paused'] = true;
+                $state['more'] = true;
+                break;
+            }
+            ++$processed;
+            $relative = (is_array($info) && !empty($info['relative']) && is_string($info['relative']))
+                ? $info['relative']
+                : self::purge_deleted_relative($key, $bucket_prefix);
+            $deleted = self::purge_deleted_key($key, $relative, $delete_name, $client, $state);
+            if ($deleted) {
+                unset($record['files'][$key]);
+                if (empty($record['files'])) {
+                    delete_option($archive_name);
+                } else {
+                    update_option($archive_name, $record, false);
+                }
+            }
+        }
+    }
+
+    /**
+     * Scan queued delete options for --prefix or --all under the current signature.
+     *
+     * @param string $prefix Optional key prefix filter.
+     * @param string $signature Current destination fingerprint.
+     * @param string $bucket_prefix Configured bucket prefix (empty or ending with /).
+     * @param int $limit Maximum matching objects to process.
+     * @param SEOProStack_S3_Client|null $client S3 client when executing, null for preview.
+     * @param float $start Execution start timestamp.
+     * @param array $state Running counters and flags.
+     */
+    private static function purge_deleted_scan($prefix, $signature, $bucket_prefix, $limit, $client, $start, &$state) {
+        $after = '';
+        $processed = 0;
+        do {
+            $names = self::jobs(200, $after, 'delete_' . $signature . '_');
+            foreach ($names as $delete_name) {
+                $after = $delete_name;
+                $job = get_option($delete_name);
+                if (!is_array($job) || 'delete' !== ($job['kind'] ?? '') || ($job['signature'] ?? '') !== $signature || empty($job['key']) || !is_string($job['key'])) {
+                    continue;
+                }
+                $key = $job['key'];
+                if ('' !== $prefix && 0 !== strpos($key, $prefix)) {
+                    continue;
+                }
+                if ($processed >= $limit) {
+                    $state['more'] = true;
+                    return;
+                }
+                if ($client && !self::more_time($start, 180)) {
+                    $state['paused'] = true;
+                    $state['more'] = true;
+                    return;
+                }
+                ++$processed;
+                $relative = self::purge_deleted_relative($key, $bucket_prefix);
+                self::purge_deleted_key($key, $relative, $delete_name, $client, $state);
+            }
+        } while ($names);
+    }
+
+    /**
+     * Derive the uploads-relative path from an object key and bucket prefix.
+     *
+     * @param string $key Object key.
+     * @param string $bucket_prefix Configured bucket prefix (empty or ending with /).
+     * @return string
+     */
+    private static function purge_deleted_relative($key, $bucket_prefix) {
+        if ('' !== $bucket_prefix && 0 === strpos($key, $bucket_prefix)) {
+            return (string) substr($key, strlen($bucket_prefix));
+        }
+        return $key;
+    }
+
+    /**
+     * Check live-attachment claims and preview or delete one queued object key.
+     *
+     * @param string $key Object key.
+     * @param string $relative Uploads-relative path for live-claim checking.
+     * @param string $delete_name Queued delete option name.
+     * @param SEOProStack_S3_Client|null $client S3 client when executing, null for preview.
+     * @param array $state Running counters and flags.
+     * @return bool True when the object was deleted and its delete option removed.
+     */
+    private static function purge_deleted_key($key, $relative, $delete_name, $client, &$state) {
+        if (self::conflicting_files(0, array($key => array('relative' => $relative)))) {
+            ++$state['skipped_claimed'];
+            WP_CLI::warning(sprintf('Skipped %s: still claimed by a live attachment.', $key));
+            return false;
+        }
+        if (!$client) {
+            ++$state['matched'];
+            WP_CLI::log(sprintf('Would delete %s', $key));
+            return false;
+        }
+        $result = $client->delete($key);
+        if (is_wp_error($result)) {
+            ++$state['failed'];
+            WP_CLI::warning(sprintf('Failed to delete %s: %s', $key, $result->get_error_message()));
+            return false;
+        }
+        delete_option($delete_name);
+        ++$state['deleted'];
+        $state['deleted_keys'][$key] = true;
+        WP_CLI::log(sprintf('Deleted %s', $key));
+        return true;
+    }
+
+    /**
+     * Remove deleted keys from current-signature archive options and drop empty ones.
+     *
+     * @param string $signature Current destination fingerprint.
+     * @param array<string,bool> $deleted_keys Deleted object keys.
+     * @param float $start Execution start timestamp.
+     */
+    private static function prune_deleted_archives($signature, $deleted_keys, $start) {
+        $after = '';
+        do {
+            $names = self::jobs(200, $after, 'archive_' . $signature . '_');
+            foreach ($names as $archive_name) {
+                $after = $archive_name;
+                if (!self::more_time($start, 180)) {
+                    return;
+                }
+                $record = get_option($archive_name);
+                if (!is_array($record) || empty($record['files']) || !is_array($record['files'])) {
+                    continue;
+                }
+                $changed = false;
+                foreach (array_keys($record['files']) as $key) {
+                    if (isset($deleted_keys[(string) $key])) {
+                        unset($record['files'][$key]);
+                        $changed = true;
+                    }
+                }
+                if (!$changed) {
+                    continue;
+                }
+                if (empty($record['files'])) {
+                    delete_option($archive_name);
+                } else {
+                    update_option($archive_name, $record, false);
+                }
+            }
+        } while ($names);
+    }
+
+    /**
+     * Print the summary line for purge-deleted and exit non-zero on failures.
+     *
+     * @param array{mode:string,attachment:int,prefix:string} $scope Validated scope.
+     * @param string $signature Current destination fingerprint.
+     * @param bool $execute True when destructive execution ran.
+     * @param array $state Running counters and flags.
+     */
+    private static function cli_purge_deleted_summary($scope, $signature, $execute, $state) {
+        $remaining = 'all' === $scope['mode']
+            ? self::queued_delete_count($signature)
+            : ($state['more'] ? 'more' : (string) ($state['failed'] + $state['skipped_claimed']));
+
+        if (!$execute) {
+            WP_CLI::log(sprintf(
+                'Dry run: %d queued object(s) would be deleted; %d skipped (live claim); %s remaining.',
+                $state['matched'],
+                $state['skipped_claimed'],
+                (string) $remaining
+            ));
+            if ($state['matched'] > 0) {
+                WP_CLI::log('Run again with --delete-objects (and without --dry-run) to delete these objects from the bucket.');
+            }
+            return;
+        }
+
+        $message = sprintf(
+            'Purge deleted: %d deleted; %d skipped (live claim); %d failed; %s remaining.',
+            $state['deleted'],
+            $state['skipped_claimed'],
+            $state['failed'],
+            (string) $remaining
+        );
+        if ($state['paused']) {
+            $message .= ' Paused at the time budget; repeat to continue.';
+        }
+        if ($state['failed'] > 0) {
+            WP_CLI::error($message);
+        }
+        WP_CLI::success($message);
     }
 }

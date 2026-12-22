@@ -3,6 +3,7 @@
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
 = Unreleased =
+* Added (Media in cloud storage, #1831): `wp seoprostack media-storage purge-deleted` (`--attachment=<id>`, `--prefix=<key-prefix>`, or `--all`) for explicit operator-invoked purging of deleted attachments' public bucket objects (read-only preview by default, `--delete-objects` under the batch lease with live-attachment claim protection), and `deleted queued` count in `media-storage status`. Automatic background jobs continue skipping `delete` jobs.
 * Fixed (Security, #1827): Replace `.htaccess` files through a same-directory temporary file so the live file stays complete across updates, recheck the setting under the file lock before writing, and remove stray marked blocks when a rule is off even if no state record is saved.
 * Developers: core files synced with WP Plugin Starter commit 1f3bb8d (#1829): .github/workflows/ci.yml and release.yml use shivammathur/setup-php 2.41.0, and .github/workflows/sonarcloud.yml uses SonarSource/sonarqube-scan-action v9.0.0 (pinned by commit).
 
