@@ -1843,7 +1843,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @param mixed $generation Recorded generation marker.
      * @param string $attached Original attached file path.
      * @param array $old Previous inventory.
-     * @param array $removed Previous removed inventory.
+     * @param array|null $removed Previous removed inventory.
      * @param array $record Replacement inventory.
      * @return bool
      */
