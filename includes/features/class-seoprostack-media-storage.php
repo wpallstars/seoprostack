@@ -7414,9 +7414,12 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
 
         $lease = self::cli_lease();
         try {
-            self::purge_deleted_run($scope, $limit, true);
+            $result = self::purge_deleted_run($scope, $limit, true);
         } finally {
             self::release($lease);
+        }
+        if (is_wp_error($result)) {
+            WP_CLI::error($result->get_error_message());
         }
     }
 
@@ -7464,6 +7467,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @param array{mode:string,attachment:int,prefix:string} $scope Validated scope.
      * @param int $limit Maximum matching objects to process.
      * @param bool $execute True to delete objects and options; false for read-only preview.
+     * @return WP_Error|null Error when any deletion failed, or null.
      */
     private static function purge_deleted_run($scope, $limit, $execute) {
         $config = self::config();
@@ -7490,7 +7494,37 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             }
         }
 
-        self::cli_purge_deleted_summary($scope, $signature, $execute, $state);
+        return self::cli_purge_deleted_summary($scope, $signature, $execute, $state);
+    }
+
+    /**
+     * Extract a valid delete job's object key for the current signature.
+     *
+     * @param mixed $job Stored option value.
+     * @param string $signature Current destination fingerprint.
+     * @return string Object key, or empty string when invalid or mismatched.
+     */
+    private static function purge_deleted_job_key($job, $signature) {
+        if (!is_array($job) || 'delete' !== ($job['kind'] ?? '') || ($job['signature'] ?? '') !== $signature || empty($job['key']) || !is_string($job['key'])) {
+            return '';
+        }
+        return $job['key'];
+    }
+
+    /**
+     * Remove one deleted key from an archive option and drop the option when empty.
+     *
+     * @param string $archive_name Archive option name.
+     * @param array $record Archive inventory record.
+     * @param string $key Deleted object key.
+     */
+    private static function purge_deleted_archive_remove($archive_name, &$record, $key) {
+        unset($record['files'][$key]);
+        if (empty($record['files'])) {
+            delete_option($archive_name);
+            return;
+        }
+        update_option($archive_name, $record, false);
     }
 
     /**
@@ -7516,8 +7550,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         foreach ($record['files'] as $key => $info) {
             $key = (string) $key;
             $delete_name = self::delete_job_name($signature, $key);
-            $job = get_option($delete_name);
-            if (!is_array($job) || 'delete' !== ($job['kind'] ?? '') || ($job['signature'] ?? '') !== $signature) {
+            if ('' === self::purge_deleted_job_key(get_option($delete_name), $signature)) {
                 continue;
             }
             if ($processed >= $limit) {
@@ -7533,14 +7566,8 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             $relative = (is_array($info) && !empty($info['relative']) && is_string($info['relative']))
                 ? $info['relative']
                 : self::purge_deleted_relative($key, $bucket_prefix);
-            $deleted = self::purge_deleted_key($key, $relative, $delete_name, $client, $state);
-            if ($deleted) {
-                unset($record['files'][$key]);
-                if (empty($record['files'])) {
-                    delete_option($archive_name);
-                } else {
-                    update_option($archive_name, $record, false);
-                }
+            if (self::purge_deleted_key($key, $relative, $delete_name, $client, $state)) {
+                self::purge_deleted_archive_remove($archive_name, $record, $key);
             }
         }
     }
@@ -7562,21 +7589,20 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         do {
             $names = self::jobs(200, $after, 'delete_' . $signature . '_');
             foreach ($names as $delete_name) {
+                if ($client && !self::more_time($start, 180)) {
+                    $state['paused'] = true;
+                    $state['more'] = true;
+                    return;
+                }
                 $after = $delete_name;
-                $job = get_option($delete_name);
-                if (!is_array($job) || 'delete' !== ($job['kind'] ?? '') || ($job['signature'] ?? '') !== $signature || empty($job['key']) || !is_string($job['key'])) {
+                $key = self::purge_deleted_job_key(get_option($delete_name), $signature);
+                if ('' === $key) {
                     continue;
                 }
-                $key = $job['key'];
                 if ('' !== $prefix && 0 !== strpos($key, $prefix)) {
                     continue;
                 }
                 if ($processed >= $limit) {
-                    $state['more'] = true;
-                    return;
-                }
-                if ($client && !self::more_time($start, 180)) {
-                    $state['paused'] = true;
                     $state['more'] = true;
                     return;
                 }
@@ -7675,29 +7701,33 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
     }
 
     /**
-     * Print the summary line for purge-deleted and exit non-zero on failures.
+     * Print the summary line for purge-deleted and return a WP_Error on failures.
      *
      * @param array{mode:string,attachment:int,prefix:string} $scope Validated scope.
      * @param string $signature Current destination fingerprint.
      * @param bool $execute True when destructive execution ran.
      * @param array $state Running counters and flags.
+     * @return WP_Error|null
      */
     private static function cli_purge_deleted_summary($scope, $signature, $execute, $state) {
+        $scoped_remaining = $execute
+            ? ($state['failed'] + $state['skipped_claimed'])
+            : ($state['matched'] + $state['skipped_claimed']);
         $remaining = 'all' === $scope['mode']
-            ? self::queued_delete_count($signature)
-            : ($state['more'] ? 'more' : (string) ($state['failed'] + $state['skipped_claimed']));
+            ? (string) self::queued_delete_count($signature)
+            : ($state['more'] ? 'more' : (string) $scoped_remaining);
 
         if (!$execute) {
             WP_CLI::log(sprintf(
                 'Dry run: %d queued object(s) would be deleted; %d skipped (live claim); %s remaining.',
                 $state['matched'],
                 $state['skipped_claimed'],
-                (string) $remaining
+                $remaining
             ));
             if ($state['matched'] > 0) {
                 WP_CLI::log('Run again with --delete-objects (and without --dry-run) to delete these objects from the bucket.');
             }
-            return;
+            return null;
         }
 
         $message = sprintf(
@@ -7705,14 +7735,15 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             $state['deleted'],
             $state['skipped_claimed'],
             $state['failed'],
-            (string) $remaining
+            $remaining
         );
         if ($state['paused']) {
             $message .= ' Paused at the time budget; repeat to continue.';
         }
         if ($state['failed'] > 0) {
-            WP_CLI::error($message);
+            return new WP_Error('storage_purge_deleted', $message);
         }
         WP_CLI::success($message);
+        return null;
     }
 }
