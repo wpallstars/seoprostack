@@ -525,7 +525,8 @@ class SEOProStack_Host_Redirect extends SEOProStack_Feature {
      */
     public static function verify($other, $main) {
         $scheme   = 'https' === wp_parse_url(home_url('/'), PHP_URL_SCHEME) ? 'https' : 'http';
-        $response = self::get_here($scheme . '://' . $other . '/?' . self::QUERY . '=' . wp_generate_password(8, false));
+        $query    = self::QUERY . '=' . wp_generate_password(8, false);
+        $response = self::get_here($scheme . '://' . $other . '/?' . $query);
         if (is_wp_error($response) || !in_array((int) wp_remote_retrieve_response_code($response), array(301, 308), true)) {
             return '';
         }
@@ -537,7 +538,8 @@ class SEOProStack_Host_Redirect extends SEOProStack_Feature {
         if (!is_array($to) || empty($to['host']) || strtolower($to['host']) !== $main || !empty($to['port'])
             || !isset($to['scheme']) || !in_array(strtolower($to['scheme']), array('http', 'https'), true)
             || (isset($to['path']) && '/' !== $to['path'] && '' !== $to['path'])
-            || isset($to['query']) || isset($to['fragment'])) {
+            || (isset($to['query']) && '' !== $to['query'] && $to['query'] !== $query)
+            || isset($to['fragment'])) {
             return '';
         }
         return strtolower($to['scheme']) . '://' . $main;
@@ -668,11 +670,51 @@ class SEOProStack_Host_Redirect extends SEOProStack_Feature {
         $state  = get_site_option(self::STATE, array());
         $hosts  = is_array($state) && isset($state['hosts']) && is_array($state['hosts']) ? $state['hosts'] : array();
         $status = is_array($state) && isset($state['status']) ? (string) $state['status'] : '';
+        self::panel_body($status, $hosts);
+        echo '</div>';
+    }
+
+    /**
+     * Render the status paragraph (and fallback snippet) inside panel().
+     *
+     * @param string               $status Last sync status.
+     * @param array<string,string> $hosts  Verified other host => target map.
+     */
+    private static function panel_body($status, array $hosts) {
         if ('' === $status || 'waiting' === $status) {
             echo '<p>' . esc_html__('The addresses are checked within a few minutes.', 'seoprostack') . '</p>';
-        } elseif ('other' === $status) {
+            return;
+        }
+        if ('other' === $status) {
             echo '<p>' . esc_html__('This server does not read .htaccess files, so WordPress keeps sending visitors to the main address.', 'seoprostack') . '</p>';
-        } elseif ('unwritable' === $status && !$hosts) {
+            return;
+        }
+        if ('unwritable' === $status) {
+            self::panel_unwritable($hosts);
+            return;
+        }
+        if (!$hosts) {
+            echo '<p>' . esc_html__('No other address sends visitors here, so there is nothing to add.', 'seoprostack') . '</p>';
+            return;
+        }
+        $list = array();
+        foreach ($hosts as $other => $target) {
+            $list[] = $other . ' → ' . (string) wp_parse_url($target, PHP_URL_HOST);
+        }
+        echo '<p>' . esc_html(sprintf(
+            /* translators: %s: list of "other address → main address" */
+            __('The server sends these addresses on without loading WordPress: %s.', 'seoprostack'),
+            implode(', ', $list)
+        )) . '</p>';
+    }
+
+    /**
+     * Render guidance when .htaccess cannot be written.
+     *
+     * @param array<string,string> $hosts Verified other host => target map.
+     */
+    private static function panel_unwritable(array $hosts) {
+        if (!$hosts) {
             // A block left from before an address changed could send visitors
             // round in a loop, so it must go.
             echo '<p>' . esc_html(sprintf(
@@ -681,27 +723,14 @@ class SEOProStack_Host_Redirect extends SEOProStack_Feature {
                 self::file(),
                 self::MARKER
             )) . '</p>';
-        } elseif ('unwritable' === $status) {
-            echo '<p>' . esc_html(sprintf(
-                /* translators: %s: .htaccess file path */
-                __('%s could not be changed. To answer these addresses before WordPress loads, put these lines at the top of it, in place of any SEO Pro Stack main address lines already there:', 'seoprostack'),
-                self::file()
-            )) . '</p>';
-            echo '<pre class="sps-code">' . esc_html('# BEGIN ' . self::MARKER . "\n" . implode("\n", self::rules($hosts)) . "\n# END " . self::MARKER) . '</pre>';
-        } elseif (!$hosts) {
-            echo '<p>' . esc_html__('No other address sends visitors here, so there is nothing to add.', 'seoprostack') . '</p>';
-        } else {
-            $list = array();
-            foreach ($hosts as $other => $target) {
-                $list[] = $other . ' → ' . (string) wp_parse_url($target, PHP_URL_HOST);
-            }
-            echo '<p>' . esc_html(sprintf(
-                /* translators: %s: list of "other address → main address" */
-                __('The server sends these addresses on without loading WordPress: %s.', 'seoprostack'),
-                implode(', ', $list)
-            )) . '</p>';
+            return;
         }
-        echo '</div>';
+        echo '<p>' . esc_html(sprintf(
+            /* translators: %s: .htaccess file path */
+            __('%s could not be changed. To answer these addresses before WordPress loads, put these lines at the top of it, in place of any SEO Pro Stack main address lines already there:', 'seoprostack'),
+            self::file()
+        )) . '</p>';
+        echo '<pre class="sps-code">' . esc_html('# BEGIN ' . self::MARKER . "\n" . implode("\n", self::rules($hosts)) . "\n# END " . self::MARKER) . '</pre>';
     }
 
     /**

@@ -3,6 +3,9 @@
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
 = Unreleased =
+* Fixed (Speed, #1833): Redirect to the main address (`SEOProStack_Host_Redirect::verify()`) now accepts canonical 301/308 redirects that preserve its own exact `seoprostack-host-check` query string instead of rejecting them, so `.htaccess` redirects write as intended on Apache and LiteSpeed.
+* Faster (Security, #1833): Block fake script requests now returns 404 before WordPress starts for missing raster images, web fonts and audio/video files outside `wp-admin`, `wp-includes` and `wp-content` (excluding `favicon.ico`) and four root build-manifest probes (`asset-manifest.json`, `build-manifest.json`, `mix-manifest.json`, `webpack-manifest.json`), blocks additional audited anonymous private REST reads (Site Health tests, FluentAuth, core editor routes, Ultimate Multisite and Kadence editor endpoints), and omits those private admin namespaces and routes from the anonymous `/wp-json/` index while keeping authenticated discovery intact.
+* Added (Website Setup, #1833): a Harden Origin Against Traffic Bursts (Cloudflare and Server Rules) task in `starters/fluent-boards.json` (and `README.md`) covering Cloudflare canonical redirects, 30/10s non-static rate limits, probe blocking, selective cookie caching and pre-WordPress server rules.
 * Fixed (Security, #1827): Replace `.htaccess` files through a same-directory temporary file so the live file stays complete across updates, recheck the setting under the file lock before writing, and remove stray marked blocks when a rule is off even if no state record is saved.
 * Developers: core files synced with WP Plugin Starter commit 1f3bb8d (#1829): .github/workflows/ci.yml and release.yml use shivammathur/setup-php 2.41.0, and .github/workflows/sonarcloud.yml uses SonarSource/sonarqube-scan-action v9.0.0 (pinned by commit).
 
