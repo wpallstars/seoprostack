@@ -149,12 +149,12 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.239 =
-* Faster: Stop more anonymous probes before WordPress starts.
+= Unreleased =
+* Fixed: Host redirect check, origin burst blocks and Fluent Boards setup task.
 
 Older: `changelog.txt`.
 
 == Upgrade Notice ==
 
-= 1.3.239 =
-Review Block fake script requests for virtual config paths, maps or custom sign-ins.
+= 1.3.240 =
+Review Block fake script requests for virtual image or REST paths.

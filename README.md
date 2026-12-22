@@ -206,19 +206,23 @@ Off by default. Open **Options** to check the rules before switching on. Leave o
 
 On Apache and LiteSpeed the main site's next admin request adds a marked `SEO Pro Stack script probes` block just before the standard WordPress block (at the top if that marker is absent). Keep custom redirects above it. Switching off or deactivating removes the block; uninstall retries using `seoprostack_script_probes`.
 
-Only GET and HEAD qualify. Real files and directories pass through. The server refuses missing Google Analytics, Tag Manager and Facebook pixel scripts with an external hostname nested in the page path. Missing `.js.map`, `.mjs.map` and `.css.map` files under the root plugin, theme and `wp-includes` directories get a 404. Prefixed multisite asset paths are left to WordPress.
+Only GET and HEAD qualify. Real files and directories pass through. The server refuses missing Google Analytics, Tag Manager and Facebook pixel scripts with an external hostname nested in the page path. Missing raster images, web fonts and audio/video files outside `wp-admin`, `wp-includes` and `wp-content` (excluding `favicon.ico`) and missing `.js.map`, `.mjs.map` and `.css.map` files under the root plugin, theme and `wp-includes` directories get a 404. Prefixed multisite asset paths are left to WordPress.
 
 For plain anonymous requests the server also handles two frequent kinds of probe:
 
-- **404** for eight missing files at the site root: `config.js`,
+- **404** for twelve missing files at the site root: `config.js`,
   `runtime-config.js`, `env.js`, `env-config.js`, `appsettings.json`,
-  `config.json`, `firebase-config.json` and `settings.json`. Leave the switch
-  off if your site generates one of these addresses without a file. This rule
-  leaves nested paths, service workers, manifests and API schemas alone.
+  `asset-manifest.json`, `build-manifest.json`, `config.json`,
+  `firebase-config.json`, `mix-manifest.json`, `settings.json` and
+  `webpack-manifest.json`. Leave the switch off if your site generates one of
+  these addresses without a file. This rule leaves nested paths, PWA manifests,
+  service workers and API schemas alone.
 - **403** for the exact private `/wp-json/` reads shown in Options, including
-  selected dashboard reports, editor tools and plugin settings. The rules do
-  not block whole plugins, public posts, form submissions, collectors, shared
-  reports or webhooks.
+  selected dashboard reports, editor tools, Site Health tests, FluentAuth and
+  plugin settings. While switched on, the anonymous `/wp-json/` discovery index
+  also omits those private admin namespaces and routes, while authenticated
+  requests keep the full index. The rules do not block whole plugins, public
+  posts, form submissions, collectors, shared boards or webhooks.
 
 For both kinds, a query string, cookie, Authorization, X-WP-Nonce, X-API-Key
 or X-HTTP-Method-Override header passes the request to WordPress for its usual
@@ -2275,7 +2279,21 @@ Cloudflare can serve public pages close to your visitors. Warming LiteSpeed Cach
 
 Done when a repeat public visit is a HIT, private requests bypass the cache and a saved change reaches visitors without anyone clearing the cache by hand.
 
-##### 7. Setup Spam Protection (Cloudflare Turnstile)
+##### 7. Harden Origin Against Traffic Bursts (Cloudflare and Server Rules)
+
+Shared hosting accounts enforce strict account-wide limits on new database connections per second (for example 20/s across every site on the account). Even harmless 301 redirects, missing images or automated REST API scans boot WordPress and open a new database connection unless stopped at Cloudflare or the web server first.
+
+1. **Redirect the non-canonical host at Cloudflare (apex ↔ `www`).** In Cloudflare, open **Rules → Overview → Redirect Rules** and add a **301** redirect from the secondary host to the primary one, preserving path and query string and skipping `/.well-known/acme-challenge/`. Keep **SEO Pro Stack → Speed → Redirect to the main address before WordPress loads** enabled as a server-side fallback.
+2. **Tighten the Cloudflare rate limit and extend probe blocking.** In **Security → Security rules**, lower the Free-plan per-IP rate limiting rule on non-static requests to **30** requests in **10 seconds** (block for **10 seconds**). Extend the custom probe-blocking rule to also block empty-`User-Agent` `POST /wp-login.php`, missing `.js.map` / `.css.map` / `.mjs.map` files, and common framework build manifests (`/mix-manifest.json`, `/build-manifest.json`, `/webpack-manifest.json`, `/asset-manifest.json`, `/appsettings.json`, `/firebase-config.json`, `/runtime-config.js`, `/env-config.js`, `/env.js`, `/config.js`, `/config.json`, `/settings.json`). Scope rules to the website's own hostnames if other services share the domain.
+3. **Skip only session cookies in Cache Rules.** In **Caching → Cache Rules**, ensure the public-page cache rule bypasses only cookies that change page output (`wordpress_logged_in_`, `wp-postpass_`, `comment_author_`, `_lscache_vary`, WooCommerce session/cart cookies, `seoprostack_maintenance_bypass`, `seoprostack_view_as`) and private paths (`/wp-`, `/my-account`, `/cart`, `/checkout`, `/account`) rather than skipping on every cookie (`http.cookie eq ""`), so consent or analytics cookies do not force origin hits.
+4. **Enable pre-WordPress probe and missing-asset blocking in SEO Pro Stack.** In **Settings → SEO Pro Stack → Security**, open **Options** under **Block fake script requests**, verify no virtual paths conflict, and switch it on (on multisite, from the main site). On Apache and LiteSpeed this answers missing static images, fonts and media with `404`, stops root config probes and selected anonymous private REST reads before WordPress starts, and hides those private namespaces from the anonymous `/wp-json/` index.
+5. **Verify end to end.** Confirm the secondary host answers `301` from Cloudflare with no `x-redirect-by: WordPress` header, a missing `.png` outside `wp-content/` returns `404` without booting PHP, a `.js.map` or empty-`User-Agent` login `POST` returns `403` at Cloudflare, a public page with a non-WordPress cookie returns `cf-cache-status: HIT`, and `wp-admin`, login and forms remain uncached and working. On Hostinger, check `~/.logs/mysql_connection_limit.log` over the next 24 hours for refused connections.
+
+**With aidevops:** Snapshot existing Cloudflare rulesets outside Git first, apply the Redirect, Rate Limit, Cache and WAF updates via Cloudflare's API using credentials from `aidevops secret`, enable **Block fake script requests** over SSH, and verify each check above without exposing tokens.
+
+Done when canonical redirects, probe blocks and missing-asset 404s do not start WordPress, public pages stay `HIT` with non-session cookies, and the host's database connection-limit log stays quiet.
+
+##### 8. Setup Spam Protection (Cloudflare Turnstile)
 
 *Added on sites where the `simple-cloudflare-turnstile` plugin is active.*
 
@@ -2289,7 +2307,7 @@ Done when a repeat public visit is a HIT, private requests bypass the cache and 
 
 A site copied from another one has that site's keys here: replace them with your own, or the check fails on your domain. Never paste a key into a task or comment. Done when the test response succeeds and a form sends with Turnstile showing.
 
-##### 8. Setup aidevops (your AI assistant)
+##### 9. Setup aidevops (your AI assistant)
 
 [aidevops](https://aidevops.sh) lets an AI assistant on your computer set up and look after this site with you: plugin updates, settings, checks and fixes, and these setup tasks.
 
@@ -2302,7 +2320,7 @@ Docs: [aidevops.sh/docs](https://aidevops.sh/docs) and [GitHub](https://github.c
 
 Done when `aidevops status` shows it ready.
 
-##### 9. Setup SSH Access for aidevops
+##### 10. Setup SSH Access for aidevops
 
 SSH lets aidevops run WordPress's command line (WP-CLI) on the server, so your AI can do in seconds what takes many clicks, and check its own work. Recommended for every site.
 
@@ -2315,7 +2333,7 @@ SSH lets aidevops run WordPress's command line (WP-CLI) on the server, so your A
 
 Never share your hosting password or private key. Done when `wp --info` works over SSH, with the default PHP or the one your AI found.
 
-##### 10. Connect your AI to this Board
+##### 11. Connect your AI to this Board
 
 Optional. With SSH (the task before), aidevops can already read and update this board through WP-CLI. To let another AI client (ChatGPT, Claude) work on the board directly:
 
@@ -2325,7 +2343,7 @@ Optional. With SSH (the task before), aidevops can already read and update this 
 
 Without any AI: work through the tasks in order and move each to Done when finished.
 
-##### 11. Setup Business Email (Purelymail)
+##### 12. Setup Business Email (Purelymail)
 
 Mailboxes people write to, such as hello@ and support@ at your domain. [Purelymail](https://purelymail.com/) is simple and low-cost ([pricing](https://purelymail.com/pricing)).
 
@@ -2336,7 +2354,7 @@ Mailboxes people write to, such as hello@ and support@ at your domain. [Purelyma
 
 Done when mail arrives both ways and Purelymail shows the DNS records as correct.
 
-##### 12. Setup Email Sending (Amazon SES)
+##### 13. Setup Email Sending (Amazon SES)
 
 The website's own emails (forms, newsletters, password resets) go through [Amazon SES](https://aws.amazon.com/ses/), so they reach inboxes instead of spam. FluentSMTP connects WordPress to it.
 
@@ -2347,7 +2365,7 @@ The website's own emails (forms, newsletters, password resets) go through [Amazo
 
 FluentSMTP encrypts the key with the site's salts: re-enter it if they change. A site copied from another one has that site's connections in FluentSMTP: delete them once yours works. Done when the test email arrives.
 
-##### 13. Setup File Storage (Cloudflare R2)
+##### 14. Setup File Storage (Cloudflare R2)
 
 [Cloudflare R2](https://developers.cloudflare.com/r2/get-started/) stores files off the server, such as backups, with no download fees. The free allowance covers most sites.
 
@@ -2358,7 +2376,7 @@ FluentSMTP encrypts the key with the site's salts: re-enter it if they change. A
 
 Done when a first backup appears in the bucket.
 
-##### 14. Setup Google Cloud
+##### 15. Setup Google Cloud
 
 Your business owns the Google Cloud project and pays Google for the services
 you enable, even on managed hosting. Search Console is free and separate.
@@ -2381,7 +2399,7 @@ you enable, even on managed hosting. Search Console is free and separate.
 Done when you control the project, billing and alerts. Check the cost examples
 in Setup Google Translation before enabling automatic translation.
 
-##### 15. Setup Google Search Console
+##### 16. Setup Google Search Console
 
 [Search Console](https://search.google.com/search-console/about) shows how Google sees the site: the searches it appears in, the pages Google cannot index and why, and problems to fix. It is free, and separate from Google Cloud. Do it once the site is on its own domain and open to search engines (**Settings → Reading**).
 
@@ -2392,7 +2410,7 @@ in Setup Google Translation before enabling automatic translation.
 
 Bing has its own task, next. Done when the property is verified and the sitemap shows **Success**.
 
-##### 16. Setup Bing Webmaster Tools
+##### 17. Setup Bing Webmaster Tools
 
 [Bing Webmaster Tools](https://www.bing.com/webmasters/about) does for Bing what Search Console does for Google: the searches the site appears in, the pages Bing cannot index and why, and a place to submit the sitemap. Bing's results also appear in other search engines, such as DuckDuckGo, Yahoo and Ecosia, and in Microsoft Copilot. It is free. Do it after Setup Google Search Console, once the site is on its own domain and open to search engines (**Settings → Reading**).
 
@@ -2403,7 +2421,7 @@ Bing has its own task, next. Done when the property is verified and the sitemap 
 
 Optional, with Rank Math: turn on its **Instant Indexing** module, which tells Bing at once when a page is published or changed (IndexNow). Done when the site shows as verified and the sitemap's status is **Success**.
 
-##### 17. Setup Google Translation (Cloud Translation API)
+##### 18. Setup Google Translation (Cloud Translation API)
 
 *Added on sites where the `translatepress-multilingual` plugin is active.*
 
@@ -2452,7 +2470,7 @@ a bulk translation.
 Done when new text translates using your key and you have checked the limits
 and billing alerts.
 
-##### 18. Setup Payment Processing
+##### 19. Setup Payment Processing
 
 Choose who takes card payments. You can use more than one.
 
@@ -2466,7 +2484,7 @@ Choose who takes card payments. You can use more than one.
 
 Done when a live payment reaches your account and its receipt email arrives.
 
-##### 19. Setup Backups, Updates and Uptime Alerts
+##### 20. Setup Backups, Updates and Uptime Alerts
 
 Keeps the site safe to change and tells you when it is down, before your customers do. The steps are for Hostinger; other hosts have the same three things under other names.
 
@@ -2478,7 +2496,7 @@ Keeps the site safe to change and tells you when it is down, before your custome
 
 Done when a backup within the site's interval is listed (the last day for a site that needs daily, otherwise the last week), one downloaded backup has been checked, WordPress Core auto-updates are set to **All updates** (and `WP_AUTO_UPDATE_CORE` is `true`), a comment here names the updater chosen and who checks updates each month, and the uptime alert is saved.
 
-##### 20. Setup Uptime Monitoring (updown.io)
+##### 21. Setup Uptime Monitoring (updown.io)
 
 [updown.io](https://updown.io/r/kddkt) checks the site from several countries and emails you when it stops answering, its SSL certificate is about to expire, or it gets slow, and gives it a public status page with its uptime and response times. It is pay-as-you-go: each check request uses one credit, so a check every 5 minutes uses about 8,640 credits a month. Skip this task if the site already has an uptime monitor you are happy with.
 
@@ -2492,7 +2510,7 @@ Done when the check shows the site up, the support mailbox is selected for its a
 
 **With aidevops:** your AI can create the check and status page with `updown-helper.sh`, add both DNS records through the DNS host's API and check them with `updown-helper.sh status-page domain`; no updown.io screen is needed.
 
-##### 21. Setup Project Management (Fluent Boards)
+##### 22. Setup Project Management (Fluent Boards)
 
 *Added on sites where the `fluent-boards` plugin is active.*
 
@@ -2962,6 +2980,9 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folder�
 
 ### Unreleased
 
+- Fixed (**Redirect to the main address**): accept canonical 301/308 redirects that preserve the exact `seoprostack-host-check` verification query string, so Apache and LiteSpeed write the `.htaccess` redirect rule instead of leaving every bare/www redirect to WordPress (#1833).
+- Faster (**Block fake script requests**): return 404 before WordPress starts for missing static images, fonts and media outside `wp-admin`/`wp-includes`/`wp-content` (excluding `favicon.ico`) and four root build-manifest probes, block additional audited anonymous admin REST reads, and omit those private namespaces from the anonymous `/wp-json/` discovery index (#1833).
+- Added (**Website Setup**): a **Harden Origin Against Traffic Bursts (Cloudflare and Server Rules)** task covering edge apex/www redirects, tightened rate limits, selective cookie caching and pre-WordPress server rules (#1833).
 - Developers: core files synced with WP Plugin Starter commit 1f3bb8d (#1829): `.github/workflows/ci.yml` and `release.yml` use `shivammathur/setup-php` 2.41.0, and `.github/workflows/sonarcloud.yml` uses `SonarSource/sonarqube-scan-action` v9.0.0 (pinned by commit).
 
 ### 1.3.239

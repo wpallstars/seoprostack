@@ -525,7 +525,8 @@ class SEOProStack_Host_Redirect extends SEOProStack_Feature {
      */
     public static function verify($other, $main) {
         $scheme   = 'https' === wp_parse_url(home_url('/'), PHP_URL_SCHEME) ? 'https' : 'http';
-        $response = self::get_here($scheme . '://' . $other . '/?' . self::QUERY . '=' . wp_generate_password(8, false));
+        $query    = self::QUERY . '=' . wp_generate_password(8, false);
+        $response = self::get_here($scheme . '://' . $other . '/?' . $query);
         if (is_wp_error($response) || !in_array((int) wp_remote_retrieve_response_code($response), array(301, 308), true)) {
             return '';
         }
@@ -537,7 +538,8 @@ class SEOProStack_Host_Redirect extends SEOProStack_Feature {
         if (!is_array($to) || empty($to['host']) || strtolower($to['host']) !== $main || !empty($to['port'])
             || !isset($to['scheme']) || !in_array(strtolower($to['scheme']), array('http', 'https'), true)
             || (isset($to['path']) && '/' !== $to['path'] && '' !== $to['path'])
-            || isset($to['query']) || isset($to['fragment'])) {
+            || (isset($to['query']) && '' !== $to['query'] && $to['query'] !== $query)
+            || isset($to['fragment'])) {
             return '';
         }
         return strtolower($to['scheme']) . '://' . $main;

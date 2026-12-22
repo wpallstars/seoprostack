@@ -122,7 +122,7 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
                 'network'     => false,
                 'panel'       => true,
                 'label'       => __('Block fake script requests', 'seoprostack'),
-                'description' => __('Stop fake analytics scripts, missing source maps and plain anonymous requests for missing configuration files or selected private reports before WordPress starts. Requires Apache or LiteSpeed. Check Options first. Leave off for matching virtual paths or custom API authentication. Applies to the whole network.', 'seoprostack'),
+                'description' => __('Stop fake analytics scripts, missing static media and source maps, and plain anonymous requests for missing configuration files or selected private reports before WordPress starts, and omit those private routes from the anonymous REST index. Requires Apache or LiteSpeed. Check Options first. Leave off for matching virtual paths or custom API authentication. Applies to the whole network.', 'seoprostack'),
                 'reload'      => true,
             ),
         );
@@ -187,6 +187,9 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             if (is_multisite()) {
                 add_action('seoprostack_network_setting_panel', array(__CLASS__, 'network_panel'));
             }
+        }
+        if (self::traffic_on()) {
+            add_filter('rest_index', array(__CLASS__, 'filter_rest_index'));
         }
         if (!self::enabled()) {
             return;
@@ -363,8 +366,17 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'fluent-boards/v2/(reports/(timesheet|overview|tasks|activity|roadmap)|projects/(user-accessible-boards|user-admin-in-boards|recent-boards|pinned-boards))',
             'fluent-support/v2/(mailboxes|system-tools/(cron|database|cleanup)|settings/(integration-settings|integration|pages|recaptcha-settings|integration-statuses|fluentcrm-settings|remote-upload-settings|ai-integration|settings-menu|mcp|mcp/config-snippets))',
             'fluent-crm/v2/(reports/(dashboard-stats|subscribers|email-sents|email-opens|email-clicks|email-unsubs|email-performance|emails)|setting/(double-optin|bounce_configs|auto_subscribe_settings|old_logs|cron_status|db-index-health|rest-keys))',
-            'fluentform/v1/(forms/templates|submissions/(resources|print|all)|logs|logs/filters|mcp/(status|config-snippets)|global-search)',
+            'fluentform/v1/(forms/(templates|ping)|submissions/(resources|print|all)|logs|logs/filters|mcp/(status|config-snippets)|global-search)',
             'fluentform/v1/report/(overview-chart|revenue-chart|completion-rate|form-stats|heatmap-data|country-heatmap|api-logs|top-performing-forms|subscriptions|payment-types|select-forms|net-revenue|submissions-analysis)',
+        );
+        $extra = array(
+            'wp/v2/(menu-locations|menu-items|menus|block-patterns/(patterns|categories)|pattern-directory/patterns|icons|icon-collections)',
+            'wp-site-health/v1/tests/(background-updates|loopback-requests|https-status|dotorg-communication|authorization-header|page-cache)',
+            'fluent-auth/(settings|onboarding|two-fa/(users|encryption)|app-passwords|auth-logs|about|about/contributors|dashboard|security-findings|baseline|recovery|ip-rules|turnstile|social-auth-settings|auth-forms-settings|wp-default-emails|wp-default-emails/(find-email|template-settings)|security-scan-settings|security-scan-settings/(scan|scan/targets|mu-plugins|scan/view-file)|auth-customizer|child-sites)',
+            'fluent-boards/v2/(automations|automations/analytics|outgoing-webhooks|templates/task-creation-status|license|projects|projects/(list-of-boards|get-template-tasks|template-stages|timesheet/by-users))',
+            'wu/v2/(settings|event|hooks|domain|product|discount_code|membership|payment|customer|site|checkout_form|webhook|email|broadcast)',
+            'kb-(mailerlite|mailchimp|getresponse)/v1/get',
+            'kbp-dynamic/v1/(image_data|repeaters|list_data|html_data|gallery_data|custom_fields|repeater_data)',
         );
         $rules = array(
             '<IfModule mod_rewrite.c>',
@@ -373,6 +385,10 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
             'RewriteRule ^(?!([^/]+/)?wp-(admin|includes|content)/)[^/]+/(.*/)?(google-analytics\.com/(ga|analytics)\.js|googletagmanager\.com/gtm\.js|connect\.facebook\.net/[^/]+/fbevents\.js)/?$ - [F,L,NC]',
+            'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
+            'RewriteCond %{REQUEST_FILENAME} !-f',
+            'RewriteCond %{REQUEST_FILENAME} !-d',
+            'RewriteRule ^(?!([^/]+/)?(wp-(admin|includes|content)|files)/)(?!([^/]+/)?favicon\.ico$).+\.(png|jpe?g|gif|webp|avif|bmp|ico|woff2?|ttf|eot|otf|mp4|webm|m4v|mov|mp3|wav|ogg)$ - [R=404,L,NC]',
             'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
@@ -390,17 +406,90 @@ class SEOProStack_Hardening extends SEOProStack_Feature {
             'RewriteCond %{REQUEST_FILENAME} !-f',
             'RewriteCond %{REQUEST_FILENAME} !-d',
         );
-        // Only these root names. Manifests, service workers and API schemas can be virtual.
+        // Only these root names. PWA manifests, service workers and API schemas can be virtual.
         foreach (array(
-            'RewriteRule ^((config|runtime-config|env|env-config)\.js|(appsettings|config|firebase-config|settings)\.json)$ - [R=404,L]',
+            'RewriteRule ^((config|runtime-config|env|env-config)\.js|(appsettings|asset-manifest|build-manifest|config|firebase-config|mix-manifest|settings|webpack-manifest)\.json)$ - [R=404,L]',
             'RewriteRule ^wp-json/(' . implode('|', $reports) . ')/?$ - [F,L]',
             'RewriteRule ^wp-json/(' . implode('|', $admin) . ')/?$ - [F,L]',
+            'RewriteRule ^wp-json/(' . implode('|', $extra) . ')/?$ - [F,L]',
         ) as $rule) {
             $rules   = array_merge($rules, $anonymous);
             $rules[] = $rule;
         }
         $rules[] = '</IfModule>';
         return $rules;
+    }
+
+    /**
+     * Omit private admin namespaces and routes from the anonymous REST API
+     * discovery index (/wp-json/) while keeping authenticated discovery intact.
+     *
+     * @param mixed $response REST index response.
+     * @return mixed
+     */
+    public static function filter_rest_index($response) {
+        if (is_user_logged_in() || !($response instanceof WP_REST_Response)) {
+            return $response;
+        }
+        $data = $response->get_data();
+        if (!is_array($data)) {
+            return $response;
+        }
+        $private_namespaces = array(
+            'wp-site-health/v1',
+            'seoproanalytics/v1',
+            'wpvulnerability/v1',
+            'advanced-db-cleaner/v1',
+            'kb-design-library/v1',
+            'kbp-dynamic/v1',
+            'kb-mailerlite/v1',
+            'kb-mailchimp/v1',
+            'kb-getresponse/v1',
+            'fluent-auth',
+            'fluent-support/v2',
+            'fluent-crm/v2',
+        );
+        if (isset($data['namespaces']) && is_array($data['namespaces'])) {
+            $data['namespaces'] = array_values(array_diff($data['namespaces'], $private_namespaces));
+        }
+        if (isset($data['routes']) && is_array($data['routes'])) {
+            $prefixes = array(
+                '/wp-site-health/v1',
+                '/seoproanalytics/v1',
+                '/wpvulnerability/v1',
+                '/advanced-db-cleaner/v1',
+                '/rankmath/v1/an',
+                '/kb-design-library/v1',
+                '/kbp-dynamic/v1',
+                '/kb-mailerlite/v1',
+                '/kb-mailchimp/v1',
+                '/kb-getresponse/v1',
+                '/fluent-auth',
+                '/fluent-support/v2',
+                '/fluent-crm/v2',
+            );
+            foreach (array_keys($data['routes']) as $route) {
+                if (!is_string($route)) {
+                    continue;
+                }
+                if (0 === strpos($route, '/fluent-boards/v2') && 0 !== strpos($route, '/fluent-boards/v2/public')) {
+                    unset($data['routes'][$route]);
+                    continue;
+                }
+                if (0 === strpos($route, '/wu/v2') && 0 !== strpos($route, '/wu/v2/auth') && 0 !== strpos($route, '/wu/v2/register')) {
+                    unset($data['routes'][$route]);
+                    continue;
+                }
+                foreach ($prefixes as $prefix) {
+                    if ($route === $prefix || 0 === strpos($route, $prefix . '/')) {
+                        unset($data['routes'][$route]);
+                        break;
+                    }
+                }
+            }
+        }
+        $response->set_data($data);
+        return $response;
     }
 
     /** Report local state only. A saved block is not evidence that a firewall is active. */
