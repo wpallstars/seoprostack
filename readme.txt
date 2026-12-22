@@ -149,12 +149,12 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 == Changelog ==
 
-= 1.3.238 =
-* Fixed: Site names in alerts and false alarms for translation caches.
+= Unreleased =
+* Faster: Stop more anonymous probes before WordPress starts.
 
 Older: `changelog.txt`.
 
 == Upgrade Notice ==
 
-= 1.3.236 =
-Review Security → Block fake script requests for virtual maps or custom API sign-ins.
+= 1.3.239 =
+Review Block fake script requests for virtual config paths, maps or custom sign-ins.
