@@ -190,6 +190,17 @@
  * constant is now 240 seconds unless the site defines it, so each turn ends
  * cleanly and the next one, 10 minutes later, carries on
  * (seoprostack_litespeed_crawler_duration filter; 0 leaves it alone).
+ * LiteSpeed Cache 7.x also defaults to 3 concurrent curl_multi threads with
+ * 500 microseconds between requests (LITESPEED_CRAWLER_THREADS and
+ * LITESPEED_CRAWLER_USLEEP constants; DB writes to crawler-threads and
+ * crawler-usleep are ignored), which can overwhelm shared hosting accounts
+ * that cap new MySQL connections per second across all installs under one
+ * system user. LITESPEED_CRAWLER_THREADS is now 1 and
+ * LITESPEED_CRAWLER_USLEEP is now 1000000 (1 second) unless the site defines
+ * them (seoprostack_litespeed_crawler_threads and
+ * seoprostack_litespeed_crawler_usleep filters; 0 leaves LiteSpeed Cache's
+ * own defaults), and SEOProStack_Litespeed_Crawler coordinates turns across
+ * installs of the same system user.
  *
  * WordPress 6.9 and later (checked up to 7.1.3 and trunk) compare a table's
  * column type with the lower-case type in a plugin's CREATE TABLE statement
@@ -545,6 +556,12 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
     /** LiteSpeed Cache crawler turn, in seconds: under the 300 seconds LiteSpeed hosts such as Hostinger allow a request. */
     const LSC_CRAWLER_DURATION = 240;
 
+    /** LiteSpeed Cache crawler concurrent threads: 1 avoids bursting shared hosts' new-connection-per-second caps. */
+    const LSC_CRAWLER_THREADS = 1;
+
+    /** LiteSpeed Cache crawler delay between requests, in microseconds (1 second). */
+    const LSC_CRAWLER_USLEEP = 1000000;
+
     /** Burst Statistics' option that is set while its lookup-table upgrade is pending. */
     const BURST_UPGRADE = 'burst_db_upgrade_upgrade_lookup_tables';
 
@@ -620,24 +637,7 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
         add_filter('mainwp_child_contact_support_mail_headers', array(__CLASS__, 'mainwp_support_reply_to'), 10, 3);
         // Before WP Crontrol's status notice, which uses priority 20.
         add_action('crontrol/tab-header', array(__CLASS__, 'crontrol_status'), 19);
-        // Around Kadence Blocks' design token filter, which uses priority 10.
-        if (defined('KADENCE_BLOCKS_VERSION') && version_compare((string) KADENCE_BLOCKS_VERSION, self::KADENCE_TOKENS_FROM, '>=')) {
-            add_filter('kadence_palette_option', array(__CLASS__, 'kadence_palette_before'), 9, 2);
-            add_filter('kadence_palette_option', array(__CLASS__, 'kadence_palette_after'), 11, 2);
-        }
-        if (!is_admin()) {
-            // First thing in the body, before anything is drawn.
-            add_action('wp_body_open', array(__CLASS__, 'kadence_dark_mode_script'), 0);
-            if (defined('KBP_VERSION')) {
-                // Last, so a block another filter answers is left alone.
-                add_filter('pre_render_block', array(__CLASS__, 'kadence_query_server'), PHP_INT_MAX, 2);
-                add_filter('render_block', array(__CLASS__, 'kadence_query_server_done'), PHP_INT_MAX);
-            }
-        }
-        if ('kadence' === get_template()) {
-            // Last, so a value another filter gives is kept.
-            add_filter('pre_option_theme_mods_' . get_stylesheet(), array(__CLASS__, 'kadence_theme_mods'), PHP_INT_MAX, 2);
-        }
+        self::boot_kadence();
         // WPTT's web font loader (the Kadence theme, Kadence Blocks and other
         // themes): get_network_option() applies it on single sites too. Last,
         // so it sees the value other filters give.
@@ -648,9 +648,7 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
             // Before Fluent Forms Pro's handler, which uses priority 10.
             add_action('wp_ajax_nopriv_fluentform_delete_uploaded_file', array(__CLASS__, 'fluentforms_file_delete_nonce'), 9);
         }
-        // Now (init, priority 0): LiteSpeed Cache reads the constant when a
-        // crawl starts and in its role simulation (init, priority 5).
-        self::litespeed_crawler_duration();
+        self::boot_litespeed_crawler();
         // wp-cron.php defines DOING_CRON before loading WordPress; WP-CLI
         // runs tasks (wp cron event run) without it.
         if (wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
@@ -682,6 +680,44 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
             add_action('enqueue_block_editor_assets', array(__CLASS__, 'editor_field_css'), PHP_INT_MAX);
             // After Lasso Lite enqueues Font Awesome at priority 10.
             add_action('admin_enqueue_scripts', array(__CLASS__, 'lasso_still_missing_icons'), 100);
+        }
+    }
+
+    /**
+     * Register Kadence theme and Kadence Blocks compatibility hooks.
+     */
+    private static function boot_kadence() {
+        // Around Kadence Blocks' design token filter, which uses priority 10.
+        if (defined('KADENCE_BLOCKS_VERSION') && version_compare((string) KADENCE_BLOCKS_VERSION, self::KADENCE_TOKENS_FROM, '>=')) {
+            add_filter('kadence_palette_option', array(__CLASS__, 'kadence_palette_before'), 9, 2);
+            add_filter('kadence_palette_option', array(__CLASS__, 'kadence_palette_after'), 11, 2);
+        }
+        if (!is_admin()) {
+            // First thing in the body, before anything is drawn.
+            add_action('wp_body_open', array(__CLASS__, 'kadence_dark_mode_script'), 0);
+            if (defined('KBP_VERSION')) {
+                // Last, so a block another filter answers is left alone.
+                add_filter('pre_render_block', array(__CLASS__, 'kadence_query_server'), PHP_INT_MAX, 2);
+                add_filter('render_block', array(__CLASS__, 'kadence_query_server_done'), PHP_INT_MAX);
+            }
+        }
+        if ('kadence' === get_template()) {
+            // Last, so a value another filter gives is kept.
+            add_filter('pre_option_theme_mods_' . get_stylesheet(), array(__CLASS__, 'kadence_theme_mods'), PHP_INT_MAX, 2);
+        }
+    }
+
+    /**
+     * Bound LiteSpeed Cache crawler constants and register the per-UID cron gate.
+     */
+    private static function boot_litespeed_crawler() {
+        // Now (init, priority 0): LiteSpeed Cache reads the constants when a
+        // crawl starts and in its role simulation (init, priority 5).
+        self::litespeed_crawler_duration();
+        self::litespeed_crawler_threads();
+        self::litespeed_crawler_usleep();
+        if (defined('LSCWP_V') && class_exists('SEOProStack_Litespeed_Crawler')) {
+            SEOProStack_Litespeed_Crawler::hook_cron_gate();
         }
     }
 
@@ -763,6 +799,48 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
         if ($seconds > 0) {
             // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- LiteSpeed Cache's own constant, which it reads.
             define('LITESPEED_CRAWLER_DURATION', $seconds);
+        }
+    }
+
+    /**
+     * Limit LiteSpeed Cache's crawler to one concurrent thread (see the file
+     * docblock), unless the site defines its own constant.
+     */
+    private static function litespeed_crawler_threads() {
+        if (!defined('LSCWP_V') || defined('LITESPEED_CRAWLER_THREADS')) {
+            return;
+        }
+
+        /**
+         * Filter how many concurrent threads LiteSpeed Cache's crawler uses.
+         *
+         * @param int $threads Threads; 0 leaves LiteSpeed Cache's own 3.
+         */
+        $threads = (int) apply_filters('seoprostack_litespeed_crawler_threads', self::LSC_CRAWLER_THREADS);
+        if ($threads > 0) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- LiteSpeed Cache's own constant, which it reads.
+            define('LITESPEED_CRAWLER_THREADS', $threads);
+        }
+    }
+
+    /**
+     * Pause between LiteSpeed Cache's crawler requests (see the file
+     * docblock), unless the site defines its own constant.
+     */
+    private static function litespeed_crawler_usleep() {
+        if (!defined('LSCWP_V') || defined('LITESPEED_CRAWLER_USLEEP')) {
+            return;
+        }
+
+        /**
+         * Filter how long LiteSpeed Cache's crawler waits between requests, in microseconds.
+         *
+         * @param int $microseconds Microseconds; 0 leaves LiteSpeed Cache's own 500.
+         */
+        $microseconds = (int) apply_filters('seoprostack_litespeed_crawler_usleep', self::LSC_CRAWLER_USLEEP);
+        if ($microseconds > 0) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- LiteSpeed Cache's own constant, which it reads.
+            define('LITESPEED_CRAWLER_USLEEP', $microseconds);
         }
     }
 
@@ -893,24 +971,7 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
         }
         $site = get_current_blog_id();
         if (!isset(self::$host_schedules[$site])) {
-            self::$host_schedules[$site] = array();
-            $prefixes = class_exists('SEOProStack_Database_Cleanup', false) ? SEOProStack_Database_Cleanup::HOST_CRON : array('mnx_');
-            foreach ((array) _get_cron_array() as $hooks) {
-                if (!is_array($hooks)) {
-                    continue;
-                }
-                foreach ($hooks as $hook => $events) {
-                    if (!is_array($events) || !self::is_host_task((string) $hook, $prefixes)) {
-                        continue;
-                    }
-                    foreach ($events as $event) {
-                        if (is_array($event) && !empty($event['schedule']) && is_string($event['schedule'])
-                            && isset($event['interval']) && (int) $event['interval'] > 0) {
-                            self::$host_schedules[$site][$event['schedule']] = (int) $event['interval'];
-                        }
-                    }
-                }
-            }
+            self::$host_schedules[$site] = self::collect_host_schedules();
         }
         foreach (self::$host_schedules[$site] as $name => $interval) {
             if (!isset($schedules[$name])) {
@@ -922,6 +983,42 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
             }
         }
         return $schedules;
+    }
+
+    /**
+     * Collect custom schedule intervals stored on host-agent cron tasks.
+     *
+     * @return array<string, int>
+     */
+    private static function collect_host_schedules() {
+        $found    = array();
+        $prefixes = class_exists('SEOProStack_Database_Cleanup', false) ? SEOProStack_Database_Cleanup::HOST_CRON : array('mnx_');
+        foreach ((array) _get_cron_array() as $hooks) {
+            if (!is_array($hooks)) {
+                continue;
+            }
+            foreach ($hooks as $hook => $events) {
+                if (is_array($events) && self::is_host_task((string) $hook, $prefixes)) {
+                    self::collect_host_task_schedules($events, $found);
+                }
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * Record schedule intervals from one host task's scheduled events.
+     *
+     * @param array              $events Events queued for one hook.
+     * @param array<string, int> $found  Collected schedule => interval map.
+     */
+    private static function collect_host_task_schedules(array $events, array &$found) {
+        foreach ($events as $event) {
+            if (is_array($event) && !empty($event['schedule']) && is_string($event['schedule'])
+                && isset($event['interval']) && (int) $event['interval'] > 0) {
+                $found[$event['schedule']] = (int) $event['interval'];
+            }
+        }
     }
 
     /**
@@ -1278,6 +1375,22 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
         if (!$dark) {
             return '';
         }
+        $dark = self::expand_kadence_dark_tokens($root, $dark);
+        $out  = '';
+        foreach ($dark as $name => $value) {
+            $out .= $name . ':' . $value . ';';
+        }
+        return 'body.color-switch-dark{' . $out . '}';
+    }
+
+    /**
+     * Add Kadence design token declarations that transitively reference a dark-mode token.
+     *
+     * @param array<string, string> $root All :root token declarations.
+     * @param array<string, string> $dark Seed dark-mode token declarations.
+     * @return array<string, string>
+     */
+    private static function expand_kadence_dark_tokens(array $root, array $dark) {
         // Each pass adds the declarations that read one added before; tokens
         // form no cycles, so this ends after as many passes as the chain is long.
         do {
@@ -1296,11 +1409,7 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
                 }
             }
         } while ($added);
-        $out = '';
-        foreach ($dark as $name => $value) {
-            $out .= $name . ':' . $value . ';';
-        }
-        return 'body.color-switch-dark{' . $out . '}';
+        return $dark;
     }
 
     /**
@@ -2002,19 +2111,13 @@ JS;
             || !is_string($url) || !preg_match('#/themeum-products/v1/(plugin-update-status|check-update)/?$#', $url)) {
             return $response;
         }
-        $body = isset($args['body']) ? $args['body'] : array();
-        if (is_string($body)) {
-            parse_str($body, $body);
-        }
-        $slug = is_array($body) && isset($body['product_slug']) ? strtolower((string) $body['product_slug']) : '';
-        if (!isset(self::THEMEUM_PRODUCTS[$slug]) || !defined(self::THEMEUM_PRODUCTS[$slug][1])) {
+        $product = self::themeum_request_product($args);
+        if (null === $product) {
             return $response;
         }
-        list($name, $constant) = self::THEMEUM_PRODUCTS[$slug];
+        list($name, $constant) = $product;
         $data = json_decode($response['body']);
-        if (!is_object($data) || !isset($data->status) || 200 !== (int) $data->status
-            || !isset($data->body_response) || isset($data->body_response->version)
-            || !(is_object($data->body_response) || array() === $data->body_response)) {
+        if (!self::themeum_missing_version($data)) {
             return $response;
         }
         $data->body_response = (object) array_merge(
@@ -2031,6 +2134,36 @@ JS;
         );
         $response['body'] = (string) wp_json_encode($data);
         return $response;
+    }
+
+    /**
+     * Resolve the installed Themeum product metadata from an updater request.
+     *
+     * @param array $args Request arguments.
+     * @return array{0: string, 1: string}|null
+     */
+    private static function themeum_request_product($args) {
+        $body = isset($args['body']) ? $args['body'] : array();
+        if (is_string($body)) {
+            parse_str($body, $body);
+        }
+        $slug = is_array($body) && isset($body['product_slug']) ? strtolower((string) $body['product_slug']) : '';
+        if (!isset(self::THEMEUM_PRODUCTS[$slug]) || !defined(self::THEMEUM_PRODUCTS[$slug][1])) {
+            return null;
+        }
+        return self::THEMEUM_PRODUCTS[$slug];
+    }
+
+    /**
+     * Whether a decoded Themeum updater response is a 200 payload missing its version field.
+     *
+     * @param mixed $data Decoded JSON body.
+     * @return bool
+     */
+    private static function themeum_missing_version($data) {
+        return is_object($data) && isset($data->status) && 200 === (int) $data->status
+            && isset($data->body_response) && !isset($data->body_response->version)
+            && (is_object($data->body_response) || array() === $data->body_response);
     }
 
     /**
