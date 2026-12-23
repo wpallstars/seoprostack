@@ -275,9 +275,19 @@ final class SEOProStack_Keep_Cached_Queue {
             self::save($latest, self::GAP * ($stops ? $stops : 1), false);
             return;
         }
+        if (self::start_preload($latest, $gave_up)) {
+            $latest['urls']    = array();
+            $latest['blogs']   = array();
+            $latest['full']    = false;
+            $latest['map']     = array();
+            $latest['crawl']   = true;
+            $latest['preload'] = false;
+            $latest['stops']   = 0;
+            self::save($latest, self::GAP, false);
+            return;
+        }
         delete_option(self::OPTION);
         self::record($stats, $latest['opened'], $gave_up);
-        self::start_preload($latest, $gave_up);
     }
 
     /** Retain concurrent saves and move a temporary failure to the back. */
@@ -293,17 +303,23 @@ final class SEOProStack_Keep_Cached_Queue {
         return array_values($urls);
     }
 
-    /** Hand off to an already configured crawler after our own requests. */
+    /**
+     * Hand off to an already configured crawler after our own requests.
+     *
+     * @param array $latest  Latest queue state.
+     * @param bool  $gave_up Whether the batch stopped after repeated refusals.
+     * @return bool True when a LiteSpeed crawler hand-off was deferred because another install holds the per-UID slot.
+     */
     private static function start_preload(array $latest, $gave_up) {
-        $crawl = $latest['crawl'] || ($gave_up && SEOProStack_Keep_Cached_Requests::litespeed_crawler());
-        if ($crawl && class_exists('SEOProStack_Litespeed_Crawler')) {
-            // Respects the per-UID crawler slot lock; if another install is crawling, LiteSpeed Cache's scheduled turns pick it up later.
-            SEOProStack_Litespeed_Crawler::start();
-        }
         if ($latest['preload'] && SEOProStack_Keep_Cached_Requests::wp_optimize_preloads() && !wp_next_scheduled(self::WPO_PRELOAD)) {
             // As WP-Optimize's Purge button schedules it.
             wp_schedule_single_event(time() + 10, self::WPO_PRELOAD);
         }
+        $crawl = $latest['crawl'] || ($gave_up && SEOProStack_Keep_Cached_Requests::litespeed_crawler());
+        if ($crawl && class_exists('SEOProStack_Litespeed_Crawler') && !SEOProStack_Litespeed_Crawler::start()) {
+            return !SEOProStack_Litespeed_Crawler::slot_available();
+        }
+        return false;
     }
 
     /** Retain the previous success when an entire fill failed. */
@@ -343,7 +359,7 @@ final class SEOProStack_Keep_Cached_Queue {
      */
     public static function no_slot() {
         $latest = self::get();
-        if ($latest['urls'] || $latest['full']) {
+        if ($latest['urls'] || $latest['full'] || $latest['crawl']) {
             self::save($latest, self::GAP, false);
         }
     }
