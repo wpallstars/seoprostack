@@ -170,6 +170,7 @@ final class SEOProStack_Setup {
         'SEOProStack_Hosting_Needs',
         // Sizes its ceilings from Hosting needs' peaks; set from init() below, before features boot.
         'SEOProStack_Memory_Ceilings',
+        'SEOProStack_Db_Connections',
         'SEOProStack_Snippets_Audit',
         'SEOProStack_Plugin_References',
         'SEOProStack_Agency_Orders',
