@@ -1,12 +1,11 @@
 <?php
 /**
- * Per-UID sliding-window database connection pacer and lightweight rare-event
- * statistics for SEO Pro Stack's Database connections feature.
+ * Per-UID sliding-window database connection pacer for SEO Pro Stack's
+ * Database connections feature.
  *
  * Pure PHP (no WordPress plugin API dependencies) so it can run inside
  * wp-content/db.php during require_wp_db(), before WordPress loads plugins or
- * connects to the database, and also be read by the admin UI, Site Health and
- * WP-CLI.
+ * connects to the database. Rare-event statistics live in SEOProStack_Db_Stats.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  * SPDX-FileCopyrightText: 2026 Marcus Quinn
@@ -20,6 +19,8 @@
 if (!defined('ABSPATH')) {
     exit;
 }
+
+require_once __DIR__ . '/class-seoprostack-db-stats.php';
 
 final class SEOProStack_Db_Pacer {
 
@@ -35,14 +36,10 @@ final class SEOProStack_Db_Pacer {
     /** File prefix for the per-UID timestamp ring in the system temp directory. */
     const PACE_PREFIX = 'seoprostack-db-pace-';
 
-    /** File prefix for the per-UID rare-event counters in the system temp directory. */
-    const STATS_PREFIX = 'seoprostack-db-stats-';
-
     /**
      * Wait for a slot in the per-UID sliding window and record this new
      * connection attempt. Fails open (returns 0.0) if pacing is disabled or
-     * the system temp folder cannot be used. Never holds flock() while
-     * sleeping.
+     * the system temp folder cannot be used. Never holds flock() while sleeping.
      *
      * @param int   $limit    Maximum new connections per window (<= 0 disables).
      * @param float $window   Sliding window length in seconds.
@@ -51,83 +48,45 @@ final class SEOProStack_Db_Pacer {
      */
     public static function acquire($limit, $window = self::DEFAULT_WINDOW, $max_wait = self::DEFAULT_WEB_MAX_WAIT) {
         $limit = (int) $limit;
-        if ($limit <= 0) {
-            return 0.0;
-        }
-        $window   = max(0.1, (float) $window);
-        $max_wait = max(0.0, (float) $max_wait);
-        $path     = self::pace_path();
+        $path  = $limit > 0 ? self::pace_path() : '';
         if ('' === $path) {
             return 0.0;
         }
-
+        $window   = max(0.1, (float) $window);
         $started  = microtime(true);
-        $deadline = $started + $max_wait;
+        $deadline = $started + max(0.0, (float) $max_wait);
 
         while (true) {
-            $fh = self::open_locked($path);
-            if (null === $fh) {
-                return 0.0;
-            }
-
-            $now    = microtime(true);
-            $times  = self::read_window($fh, $now, $window);
-            $exceed = count($times) >= $limit;
-
-            if (!$exceed || $now >= $deadline) {
-                $times[] = $now;
-                if (count($times) > $limit * 4) {
-                    $times = array_slice($times, -$limit * 2);
-                }
-                self::write_window($fh, $times);
-                self::close_locked($fh);
+            $wait = self::try_claim_slot($path, $limit, $window, $deadline);
+            if ($wait <= 0.0) {
                 $waited = (microtime(true) - $started) * 1000.0;
                 return $waited >= 1.0 ? round($waited, 2) : 0.0;
             }
-
-            $oldest = $times[0];
-            $wait   = ($oldest + $window) - $now;
-            self::close_locked($fh);
-
             $remaining = $deadline - microtime(true);
-            if ($remaining <= 0.0) {
-                continue;
+            if ($remaining > 0.0) {
+                $sleep_us = (int) (min(max($wait, 0.01), $remaining) * 1000000.0) + self::jitter_us(5000, 25000);
+                usleep(max(1000, $sleep_us));
             }
-            $sleep_s  = min(max($wait, 0.01), $remaining);
-            $sleep_us = (int) ($sleep_s * 1000000.0) + self::jitter_us(5000, 25000);
-            usleep(max(1000, $sleep_us));
         }
     }
 
     /**
-     * Record a new connection that was opened without pre-acquiring a slot
-     * (for example, when a warm worker held a cached persistent link for a
-     * different database user and opened a fresh connection for this one).
+     * Record a new connection opened without pre-acquiring a slot.
      *
      * @param int   $limit  Configured per-window limit (<= 0 disables).
      * @param float $window Sliding window length in seconds.
      */
     public static function record($limit, $window = self::DEFAULT_WINDOW) {
         $limit = (int) $limit;
-        if ($limit <= 0) {
-            return;
-        }
-        $window = max(0.1, (float) $window);
-        $path   = self::pace_path();
-        if ('' === $path) {
-            return;
-        }
-        $fh = self::open_locked($path);
+        $path  = $limit > 0 ? self::pace_path() : '';
+        $fh    = '' !== $path ? self::open_locked($path) : null;
         if (null === $fh) {
             return;
         }
         $now     = microtime(true);
-        $times   = self::read_window($fh, $now, $window);
+        $times   = self::read_window($fh, $now, max(0.1, (float) $window));
         $times[] = $now;
-        if (count($times) > $limit * 4) {
-            $times = array_slice($times, -$limit * 2);
-        }
-        self::write_window($fh, $times);
+        self::write_window($fh, self::trim_window($times, $limit));
         self::close_locked($fh);
     }
 
@@ -139,10 +98,7 @@ final class SEOProStack_Db_Pacer {
      */
     public static function active_count($window = self::DEFAULT_WINDOW) {
         $path = self::pace_path();
-        if ('' === $path || !is_file($path)) {
-            return 0;
-        }
-        $fh = self::open_locked($path);
+        $fh   = '' !== $path && is_file($path) ? self::open_locked($path) : null;
         if (null === $fh) {
             return 0;
         }
@@ -152,107 +108,34 @@ final class SEOProStack_Db_Pacer {
     }
 
     /**
-     * Record a rare protective event (pacing wait, transient retry, fallback
-     * or exhaustion). Never called on normal unpaced/reused requests.
+     * Delegate rare-event recording to SEOProStack_Db_Stats.
      *
-     * @param float $paced_ms  Milliseconds waited in the pacer (0 if not waited).
-     * @param int   $retries   Number of transient retries performed.
-     * @param bool  $fallback  Whether a persistent connect fell back to non-persistent.
-     * @param bool  $failed    Whether all connection attempts failed.
-     * @param int   $last_err  Last mysqli connect errno, if any.
+     * @param float $paced_ms Milliseconds waited in the pacer.
+     * @param int   $retries  Retries executed.
+     * @param bool  $fallback Fell back from persistent.
+     * @param bool  $failed   All attempts failed.
+     * @param int   $last_err Last mysqli errno.
      */
     public static function note_event($paced_ms, $retries, $fallback, $failed, $last_err = 0) {
-        if ($paced_ms <= 0.0 && $retries <= 0 && !$fallback && !$failed) {
-            return;
-        }
-        $path = self::stats_path();
-        if ('' === $path) {
-            return;
-        }
-        $fh = self::open_locked($path);
-        if (null === $fh) {
-            return;
-        }
-        $stats = self::decode_stats(self::read_all($fh));
-        $now   = time();
-        if (0 === $stats['since']) {
-            $stats['since'] = $now;
-        }
-        if ($paced_ms > 0.0) {
-            $stats['paced']++;
-            $stats['max_pace_ms'] = max($stats['max_pace_ms'], (int) round($paced_ms));
-            $stats['last_paced']  = $now;
-        }
-        if ($retries > 0) {
-            $stats['retried']++;
-            $stats['retry_attempts'] += (int) $retries;
-            $stats['last_retried']    = $now;
-            if ($last_err > 0) {
-                $stats['last_errno'] = (int) $last_err;
-            }
-        }
-        if ($fallback) {
-            $stats['fallbacks']++;
-        }
-        if ($failed) {
-            $stats['failed']++;
-            $stats['last_failed'] = $now;
-            if ($last_err > 0) {
-                $stats['last_errno'] = (int) $last_err;
-            }
-        }
-        $encoded = json_encode($stats); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- runs before wp-includes/functions.php or wp_json_encode() may be needed; pure ASCII ints.
-        if (is_string($encoded)) {
-            rewind($fh);
-            ftruncate($fh, 0);
-            fwrite($fh, $encoded); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- per-UID temp stats file under flock.
-            fflush($fh);
-        }
-        self::close_locked($fh);
+        SEOProStack_Db_Stats::note_event($paced_ms, $retries, $fallback, $failed, $last_err);
     }
 
     /**
-     * Read the per-UID protective event statistics.
+     * Read per-UID protective event statistics.
      *
      * @return array{since:int,paced:int,max_pace_ms:int,last_paced:int,retried:int,retry_attempts:int,last_retried:int,fallbacks:int,failed:int,last_failed:int,last_errno:int}
      */
     public static function read_stats() {
-        $path = self::stats_path();
-        if ('' === $path || !is_file($path)) {
-            return self::empty_stats();
-        }
-        $fh = self::open_locked($path);
-        if (null === $fh) {
-            return self::empty_stats();
-        }
-        $raw = self::read_all($fh);
-        self::close_locked($fh);
-        return self::decode_stats($raw);
+        return SEOProStack_Db_Stats::read();
     }
 
     /**
-     * Reset the per-UID statistics file.
+     * Reset per-UID statistics.
      *
      * @return bool
      */
     public static function reset_stats() {
-        $path = self::stats_path();
-        if ('' === $path || !is_file($path)) {
-            return true;
-        }
-        $fh = self::open_locked($path);
-        if (null === $fh) {
-            return false;
-        }
-        $encoded = json_encode(self::empty_stats()); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- pure ASCII ints.
-        if (is_string($encoded)) {
-            rewind($fh);
-            ftruncate($fh, 0);
-            fwrite($fh, $encoded); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- per-UID temp stats file under flock.
-            fflush($fh);
-        }
-        self::close_locked($fh);
-        return true;
+        return SEOProStack_Db_Stats::reset();
     }
 
     /**
@@ -270,7 +153,7 @@ final class SEOProStack_Db_Pacer {
      * @return string
      */
     public static function stats_path() {
-        return self::temp_file(self::STATS_PREFIX . self::uid() . '.json');
+        return SEOProStack_Db_Stats::stats_path();
     }
 
     /**
@@ -310,38 +193,37 @@ final class SEOProStack_Db_Pacer {
      * @param string $name File basename.
      * @return string
      */
-    private static function temp_file($name) {
+    public static function temp_file($name) {
         $dir = rtrim(sys_get_temp_dir(), '/\\');
         if ('' === $dir || !self::may_use($dir)) {
             return '';
         }
         $path = $dir . '/' . $name;
         if (file_exists($path)) {
-            if (is_link($path) || !is_writable($path)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- per-UID temp lock file, as fopen() below.
-                return '';
-            }
-        } elseif (!is_writable($dir)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- per-UID temp lock directory.
-            return '';
+            $ok = !is_link($path) && is_writable($path); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- per-UID temp lock file.
+            return $ok ? $path : '';
         }
-        return $path;
+        return is_writable($dir) ? $path : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- per-UID temp lock directory.
     }
 
     /**
-     * Open a per-UID temp file with an exclusive flock. Sets mode 0600 on
-     * freshly created files so other accounts on non-CageFS hosts cannot read
-     * or tamper with them.
+     * Open a per-UID temp file with an exclusive flock (mode 0600 on creation).
      *
      * @param string $path File path.
      * @return resource|null
      */
-    private static function open_locked($path) {
+    public static function open_locked($path) {
         $existed = file_exists($path);
-        $fh      = @fopen($path, 'c+'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen,WordPress.PHP.NoSilencedErrors.Discouraged -- per-UID temp coordination file; fails open if temp dir is full or restricted.
+        $fh      = self::quiet_call(function () use ($path) {
+            return fopen($path, 'c+'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- per-UID temp coordination file.
+        });
         if (!is_resource($fh)) {
             return null;
         }
         if (!$existed) {
-            @chmod($path, 0600); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod,WordPress.PHP.NoSilencedErrors.Discouraged -- private per-UID temp file.
+            self::quiet_call(function () use ($path) {
+                return chmod($path, 0600); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- private per-UID temp file.
+            });
         }
         if (!flock($fh, LOCK_EX)) {
             fclose($fh); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- cleanup after failed flock.
@@ -355,9 +237,76 @@ final class SEOProStack_Db_Pacer {
      *
      * @param resource $fh Handle.
      */
-    private static function close_locked($fh) {
+    public static function close_locked($fh) {
         flock($fh, LOCK_UN);
         fclose($fh); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- paired with fopen() in open_locked().
+    }
+
+    /**
+     * Read entire contents of a locked handle from byte 0.
+     *
+     * @param resource $fh Locked handle.
+     * @return string
+     */
+    public static function read_all($fh) {
+        rewind($fh);
+        $data = stream_get_contents($fh);
+        return is_string($data) ? $data : '';
+    }
+
+    /**
+     * Invoke a callable with PHP warnings temporarily suppressed without using '@'.
+     *
+     * @param callable $fn Callback to execute.
+     * @return mixed
+     */
+    public static function quiet_call($fn) {
+        set_error_handler(static function () { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- scoped warning suppression for fail-open temp/connect I/O.
+            return true;
+        });
+        try {
+            return $fn();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Try once under flock to claim a slot in the sliding window.
+     *
+     * @param string $path     Per-UID pace file path.
+     * @param int    $limit    Maximum new connections per window.
+     * @param float  $window   Sliding window length in seconds.
+     * @param float  $deadline Microtime deadline after which we proceed anyway.
+     * @return float 0.0 if claimed (or lock unavailable), else positive seconds until oldest slot expires.
+     */
+    private static function try_claim_slot($path, $limit, $window, $deadline) {
+        $fh = self::open_locked($path);
+        if (null === $fh) {
+            return 0.0;
+        }
+        $now   = microtime(true);
+        $times = self::read_window($fh, $now, $window);
+        if (count($times) < $limit || $now >= $deadline) {
+            $times[] = $now;
+            self::write_window($fh, self::trim_window($times, $limit));
+            self::close_locked($fh);
+            return 0.0;
+        }
+        $wait = ($times[0] + $window) - $now;
+        self::close_locked($fh);
+        return max(0.01, $wait);
+    }
+
+    /**
+     * Bound timestamp list length during extreme bursts.
+     *
+     * @param float[] $times Timestamps.
+     * @param int     $limit Limit.
+     * @return float[]
+     */
+    private static function trim_window(array $times, $limit) {
+        return count($times) > $limit * 4 ? array_slice($times, -$limit * 2) : $times;
     }
 
     /**
@@ -374,7 +323,7 @@ final class SEOProStack_Db_Pacer {
             return array();
         }
         $cutoff = $now - $window;
-        $max_ts = $now + 5.0; // Ignore corrupted future timestamps.
+        $max_ts = $now + 5.0;
         $times  = array();
         foreach (explode("\n", $raw) as $line) {
             $ts = (float) $line;
@@ -401,62 +350,6 @@ final class SEOProStack_Db_Pacer {
         ftruncate($fh, 0);
         fwrite($fh, implode("\n", $lines) . "\n"); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- per-UID sliding window file under flock.
         fflush($fh);
-    }
-
-    /**
-     * Read entire contents of a locked handle from byte 0.
-     *
-     * @param resource $fh Locked handle.
-     * @return string
-     */
-    private static function read_all($fh) {
-        rewind($fh);
-        $data = stream_get_contents($fh);
-        return is_string($data) ? $data : '';
-    }
-
-    /**
-     * Empty stats structure.
-     *
-     * @return array{since:int,paced:int,max_pace_ms:int,last_paced:int,retried:int,retry_attempts:int,last_retried:int,fallbacks:int,failed:int,last_failed:int,last_errno:int}
-     */
-    private static function empty_stats() {
-        return array(
-            'since'          => 0,
-            'paced'          => 0,
-            'max_pace_ms'    => 0,
-            'last_paced'     => 0,
-            'retried'        => 0,
-            'retry_attempts' => 0,
-            'last_retried'   => 0,
-            'fallbacks'      => 0,
-            'failed'         => 0,
-            'last_failed'    => 0,
-            'last_errno'     => 0,
-        );
-    }
-
-    /**
-     * Decode stats JSON into a well-typed array.
-     *
-     * @param string $raw Raw JSON text.
-     * @return array{since:int,paced:int,max_pace_ms:int,last_paced:int,retried:int,retry_attempts:int,last_retried:int,fallbacks:int,failed:int,last_failed:int,last_errno:int}
-     */
-    private static function decode_stats($raw) {
-        $defaults = self::empty_stats();
-        if ('' === trim($raw)) {
-            return $defaults;
-        }
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            return $defaults;
-        }
-        foreach ($defaults as $key => $value) {
-            if (isset($decoded[$key]) && is_numeric($decoded[$key])) {
-                $defaults[$key] = (int) $decoded[$key];
-            }
-        }
-        return $defaults;
     }
 
     /**

@@ -50,74 +50,16 @@ final class SEOProStack_Db_Dropin {
     public static function inspect($expected_config = null) {
         $path = self::path();
         if ('' === $path) {
-            return array('state' => 'unwritable', 'path' => '', 'target' => '', 'writable' => false, 'note' => 'WP_CONTENT_DIR is not defined.');
+            return self::result('unwritable', '', '', false, 'WP_CONTENT_DIR is not defined.');
         }
-        $dir      = dirname($path);
-        $writable = is_dir($dir) && wp_is_writable($dir);
-
+        $writable = is_dir(dirname($path)) && wp_is_writable(dirname($path));
         if (is_link($path)) {
-            $target = readlink($path);
-            $broken = !file_exists($path);
-            return array(
-                'state'    => $broken ? 'broken_symlink' : 'symlink',
-                'path'     => $path,
-                'target'   => is_string($target) ? $target : '',
-                'writable' => $writable,
-                'note'     => $broken ? 'A broken symlink exists at wp-content/db.php and was left untouched.' : 'A symlinked third-party wp-content/db.php is present and was left untouched.',
-            );
+            return self::inspect_symlink($path, $writable);
         }
-
         if (!file_exists($path)) {
-            return array(
-                'state'    => $writable ? 'missing' : 'unwritable',
-                'path'     => $path,
-                'target'   => '',
-                'writable' => $writable,
-                'note'     => $writable ? '' : 'wp-content is not writable.',
-            );
+            return self::result($writable ? 'missing' : 'unwritable', $path, '', $writable, $writable ? '' : 'wp-content is not writable.');
         }
-
-        if (!is_file($path)) {
-            return array(
-                'state'    => 'foreign',
-                'path'     => $path,
-                'target'   => '',
-                'writable' => $writable,
-                'note'     => 'wp-content/db.php is not a regular file and was left untouched.',
-            );
-        }
-
-        $contents = self::read_file($path);
-        if (false === strpos($contents, self::MARKER)) {
-            return array(
-                'state'    => 'foreign',
-                'path'     => $path,
-                'target'   => '',
-                'writable' => $writable,
-                'note'     => 'Another plugin or host manages wp-content/db.php; SEO Pro Stack stands aside.',
-            );
-        }
-
-        if (is_array($expected_config) && defined('SEOPROSTACK_DIR')) {
-            $wanted = self::code($expected_config);
-            if ($contents !== $wanted) {
-                return array(
-                    'state'    => 'outdated',
-                    'path'     => $path,
-                    'target'   => '',
-                    'writable' => $writable,
-                    'note'     => 'wp-content/db.php needs syncing to match current settings.',
-                );
-            }
-        }
-
-        return array(
-            'state'    => 'active',
-            'path'     => $path,
-            'target'   => '',
-            'writable' => $writable,
-            'note'     => '',
-        );
+        return self::inspect_file($path, $writable, $expected_config);
     }
 
     /**
@@ -127,10 +69,7 @@ final class SEOProStack_Db_Dropin {
      * @return bool
      */
     public static function is_ours($path) {
-        if ('' === $path || is_link($path) || !is_file($path)) {
-            return false;
-        }
-        return false !== strpos(self::read_file($path), self::MARKER);
+        return '' !== $path && !is_link($path) && is_file($path) && false !== strpos(self::read_file($path), self::MARKER);
     }
 
     /**
@@ -143,58 +82,26 @@ final class SEOProStack_Db_Dropin {
      */
     public static function sync($enabled, array $config = array()) {
         $info = self::inspect($enabled ? $config : null);
-        $path = $info['path'];
-
         if (in_array($info['state'], array('foreign', 'symlink', 'broken_symlink'), true)) {
-            return array('ok' => false, 'action' => 'skipped', 'state' => $info['state'], 'note' => $info['note']);
+            return self::sync_outcome(false, 'skipped', $info['state'], $info['note']);
         }
-
-        if (!$enabled) {
-            if ('active' === $info['state'] || 'outdated' === $info['state']) {
-                $removed = self::delete_ours($path);
-                return array(
-                    'ok'     => $removed,
-                    'action' => $removed ? 'removed' : 'failed',
-                    'state'  => $removed ? 'missing' : $info['state'],
-                    'note'   => $removed ? '' : 'Could not remove wp-content/db.php.',
-                );
-            }
-            return array('ok' => true, 'action' => 'noop', 'state' => 'missing', 'note' => '');
-        }
-
-        if (!defined('SEOPROSTACK_DIR')) {
-            return array('ok' => false, 'action' => 'skipped', 'state' => $info['state'], 'note' => 'SEOPROSTACK_DIR is not defined.');
-        }
-
-        if ('active' === $info['state']) {
-            return array('ok' => true, 'action' => 'noop', 'state' => 'active', 'note' => '');
-        }
-
-        if (!$info['writable']) {
-            return array('ok' => false, 'action' => 'failed', 'state' => 'unwritable', 'note' => 'wp-content is not writable.');
-        }
-
-        $written = self::write_atomic($path, self::code($config));
-        return array(
-            'ok'     => $written,
-            'action' => $written ? ('outdated' === $info['state'] ? 'updated' : 'installed') : 'failed',
-            'state'  => $written ? 'active' : $info['state'],
-            'note'   => $written ? '' : 'Could not write wp-content/db.php.',
-        );
+        return $enabled ? self::sync_enable($info, $config) : self::sync_disable($info);
     }
 
     /**
      * Safely remove wp-content/db.php if and only if it is ours. Safe to call
      * during deactivation or uninstall without the full plugin loaded.
      *
-     * @return bool True when removed or not ours/absent, false if deletion failed.
+     * @return bool
      */
     public static function remove() {
         $path = self::path();
         if (!self::is_ours($path)) {
             return true;
         }
-        return self::delete_ours($path);
+        wp_delete_file($path);
+        self::invalidate_opcache($path);
+        return !file_exists($path);
     }
 
     /**
@@ -204,11 +111,10 @@ final class SEOProStack_Db_Dropin {
      * @return string
      */
     public static function code(array $config = array()) {
-        $persistent = isset($config['persistent']) ? (bool) $config['persistent'] : true;
+        $persistent = !isset($config['persistent']) || (bool) $config['persistent'];
         $rate       = isset($config['rate']) && is_numeric($config['rate']) ? max(0, (int) $config['rate']) : 15;
         $retries    = isset($config['retries']) && is_numeric($config['retries']) ? max(0, min(10, (int) $config['retries'])) : 4;
-
-        $wpdb_expr = self::wpdb_path_expression();
+        $wpdb_expr  = self::wpdb_path_expression();
 
         // phpcs:disable WordPress.PHP.DevelopmentFunctions.error_log_var_export -- generates static PHP literal expressions for the drop-in stub.
         return "<?php\n"
@@ -247,10 +153,111 @@ final class SEOProStack_Db_Dropin {
     }
 
     /**
+     * Build a uniform inspection result.
+     *
+     * @param string $state    State key.
+     * @param string $path     Path.
+     * @param string $target   Symlink target.
+     * @param bool   $writable Writable flag.
+     * @param string $note     Note text.
+     * @return array{state:string,path:string,target:string,writable:bool,note:string}
+     */
+    private static function result($state, $path, $target, $writable, $note) {
+        return array('state' => $state, 'path' => $path, 'target' => $target, 'writable' => $writable, 'note' => $note);
+    }
+
+    /**
+     * Build a uniform sync outcome.
+     *
+     * @param bool   $ok     Success flag.
+     * @param string $action Action taken.
+     * @param string $state  Resulting state.
+     * @param string $note   Diagnostic note.
+     * @return array{ok:bool,action:string,state:string,note:string}
+     */
+    private static function sync_outcome($ok, $action, $state, $note) {
+        return array('ok' => $ok, 'action' => $action, 'state' => $state, 'note' => $note);
+    }
+
+    /**
+     * Inspect a symlink at wp-content/db.php.
+     *
+     * @param string $path     Path.
+     * @param bool   $writable Writable flag.
+     * @return array{state:string,path:string,target:string,writable:bool,note:string}
+     */
+    private static function inspect_symlink($path, $writable) {
+        $raw    = readlink($path);
+        $target = is_string($raw) ? $raw : '';
+        $broken = !file_exists($path);
+        $note   = $broken
+            ? 'A broken symlink exists at wp-content/db.php and was left untouched.'
+            : 'A symlinked third-party wp-content/db.php is present and was left untouched.';
+        return self::result($broken ? 'broken_symlink' : 'symlink', $path, $target, $writable, $note);
+    }
+
+    /**
+     * Inspect an existing non-symlink entry at wp-content/db.php.
+     *
+     * @param string     $path            Path.
+     * @param bool       $writable        Writable flag.
+     * @param array|null $expected_config Expected config for drift check.
+     * @return array{state:string,path:string,target:string,writable:bool,note:string}
+     */
+    private static function inspect_file($path, $writable, $expected_config) {
+        if (!is_file($path)) {
+            return self::result('foreign', $path, '', $writable, 'wp-content/db.php is not a regular file and was left untouched.');
+        }
+        $contents = self::read_file($path);
+        if (false === strpos($contents, self::MARKER)) {
+            return self::result('foreign', $path, '', $writable, 'Another plugin or host manages wp-content/db.php; SEO Pro Stack stands aside.');
+        }
+        if (is_array($expected_config) && defined('SEOPROSTACK_DIR') && $contents !== self::code($expected_config)) {
+            return self::result('outdated', $path, '', $writable, 'wp-content/db.php needs syncing to match current settings.');
+        }
+        return self::result('active', $path, '', $writable, '');
+    }
+
+    /**
+     * Remove our drop-in when the feature is switched off.
+     *
+     * @param array $info Result of inspect().
+     * @return array{ok:bool,action:string,state:string,note:string}
+     */
+    private static function sync_disable(array $info) {
+        if ('active' !== $info['state'] && 'outdated' !== $info['state']) {
+            return self::sync_outcome(true, 'noop', 'missing', '');
+        }
+        $removed = self::remove();
+        return self::sync_outcome($removed, $removed ? 'removed' : 'failed', $removed ? 'missing' : $info['state'], $removed ? '' : 'Could not remove wp-content/db.php.');
+    }
+
+    /**
+     * Install or update our drop-in when the feature is switched on.
+     *
+     * @param array $info   Result of inspect().
+     * @param array $config Drop-in config.
+     * @return array{ok:bool,action:string,state:string,note:string}
+     */
+    private static function sync_enable(array $info, array $config) {
+        if (!defined('SEOPROSTACK_DIR')) {
+            return self::sync_outcome(false, 'skipped', $info['state'], 'SEOPROSTACK_DIR is not defined.');
+        }
+        if ('active' === $info['state']) {
+            return self::sync_outcome(true, 'noop', 'active', '');
+        }
+        if (!$info['writable']) {
+            return self::sync_outcome(false, 'failed', 'unwritable', 'wp-content is not writable.');
+        }
+        if (!self::write_atomic($info['path'], self::code($config))) {
+            return self::sync_outcome(false, 'failed', $info['state'], 'Could not write wp-content/db.php.');
+        }
+        return self::sync_outcome(true, 'outdated' === $info['state'] ? 'updated' : 'installed', 'active', '');
+    }
+
+    /**
      * PHP expression locating includes/class-seoprostack-wpdb.php at
-     * require_wp_db() time (before WP_PLUGIN_DIR is defined). Uses a
-     * WP_CONTENT_DIR-relative path when the plugin lives under wp-content so
-     * site clones remain portable, falling back to an absolute literal.
+     * require_wp_db() time (before WP_PLUGIN_DIR is defined).
      *
      * @return string
      */
@@ -260,71 +267,52 @@ final class SEOProStack_Db_Dropin {
 
         // phpcs:disable WordPress.PHP.DevelopmentFunctions.error_log_var_export -- generates a static PHP path literal.
         if ('' !== $content && 0 === strpos($target, $content . '/')) {
-            $rel = substr($target, strlen($content));
-            return 'WP_CONTENT_DIR . ' . var_export($rel, true);
+            return 'WP_CONTENT_DIR . ' . var_export(substr($target, strlen($content)), true);
         }
         return var_export($target, true);
         // phpcs:enable
     }
 
     /**
-     * Atomically write a drop-in file via a same-directory temp file + rename
-     * so concurrent web requests never read a partial PHP file.
+     * Atomically write a drop-in file via a same-directory temp file + rename.
      *
      * @param string $path    Target path.
      * @param string $content Complete file contents.
      * @return bool
      */
     private static function write_atomic($path, $content) {
-        $dir = dirname($path);
-        $tmp = $dir . '/.seoprostack-db-' . str_replace('.', '', uniqid('', true)) . '.tmp';
-
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.PHP.NoSilencedErrors.Discouraged -- atomic temp write before rename(); caller handles failure cleanly.
-        $written = @file_put_contents($tmp, $content, LOCK_EX);
-        if (false === $written || strlen($content) !== $written) {
-            if (file_exists($tmp)) {
-                wp_delete_file($tmp);
-            }
-            return false;
-        }
-
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod,WordPress.PHP.NoSilencedErrors.Discouraged -- match standard PHP drop-in permissions.
-        @chmod($tmp, 0644);
-
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename,WordPress.PHP.NoSilencedErrors.Discouraged -- atomic POSIX replacement of wp-content/db.php.
-        if (!@rename($tmp, $path)) {
+        $tmp     = dirname($path) . '/.seoprostack-db-' . str_replace('.', '', uniqid('', true)) . '.tmp';
+        $written = self::quiet(function () use ($tmp, $content) {
+            return file_put_contents($tmp, $content, LOCK_EX); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- atomic temp write before rename().
+        });
+        if (strlen($content) !== $written) {
             wp_delete_file($tmp);
             return false;
         }
-
+        self::quiet(function () use ($tmp) {
+            return chmod($tmp, 0640); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- owner+group readable only (no world read).
+        });
+        $renamed = (bool) self::quiet(function () use ($tmp, $path) {
+            return rename($tmp, $path); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- atomic POSIX replacement of wp-content/db.php.
+        });
+        if (!$renamed) {
+            wp_delete_file($tmp);
+            return false;
+        }
         self::invalidate_opcache($path);
         return true;
     }
 
     /**
-     * Delete our drop-in and invalidate OPcache.
-     *
-     * @param string $path Drop-in path.
-     * @return bool
-     */
-    private static function delete_ours($path) {
-        if (!self::is_ours($path)) {
-            return true;
-        }
-        wp_delete_file($path);
-        self::invalidate_opcache($path);
-        return !file_exists($path);
-    }
-
-    /**
-     * Read a local drop-in file.
+     * Read a local drop-in file without emitting warnings.
      *
      * @param string $path File path.
      * @return string
      */
     private static function read_file($path) {
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents,WordPress.PHP.NoSilencedErrors.Discouraged -- local drop-in file read.
-        $raw = @file_get_contents($path);
+        $raw = self::quiet(function () use ($path) {
+            return file_get_contents($path); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local drop-in file read.
+        });
         return is_string($raw) ? $raw : '';
     }
 
@@ -335,8 +323,26 @@ final class SEOProStack_Db_Dropin {
      */
     private static function invalidate_opcache($path) {
         if (function_exists('opcache_invalidate')) {
-            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- OPcache may restrict invalidation via opcache.restrict_api.
-            @opcache_invalidate($path, true);
+            self::quiet(function () use ($path) {
+                return opcache_invalidate($path, true);
+            });
+        }
+    }
+
+    /**
+     * Invoke a callable with PHP warnings suppressed (works standalone in uninstall.php).
+     *
+     * @param callable $fn Callback.
+     * @return mixed
+     */
+    private static function quiet($fn) {
+        set_error_handler(static function () { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- scoped warning suppression for drop-in I/O without '@'.
+            return true;
+        });
+        try {
+            return $fn();
+        } finally {
+            restore_error_handler();
         }
     }
 }
