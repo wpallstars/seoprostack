@@ -1639,7 +1639,7 @@
                             "element": "input_checkbox",
                             "attributes": {
                                 "type": "checkbox",
-                                "name": "dataSubjectAccessTypes",
+                                "name": "datasubjectaccesstypes",
                                 "value": []
                             },
                             "settings": {
@@ -1731,7 +1731,7 @@
                             "element": "input_text",
                             "attributes": {
                                 "type": "text",
-                                "name": "otherRelationship",
+                                "name": "other_relationship",
                                 "value": "",
                                 "id": "",
                                 "class": "",
@@ -1757,7 +1757,7 @@
                                     "status": true,
                                     "conditions": [
                                         {
-                                            "field": "dataSubjectAccessTypes",
+                                            "field": "datasubjectaccesstypes",
                                             "value": "Other",
                                             "operator": "="
                                         }
