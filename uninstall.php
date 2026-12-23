@@ -621,6 +621,10 @@ if (SEOProStack_Tutor_Push_Worker::is_ours(SEOProStack_Tutor_Push_Worker::path()
     wp_delete_file(SEOProStack_Tutor_Push_Worker::path());
 }
 delete_site_option(SEOProStack_Tutor_Push_Worker::STATE);
+// Database connections: the wp-content/db.php drop-in, if ours (deactivation
+// removes it unless the file could not be removed then).
+require_once __DIR__ . '/includes/class-seoprostack-db-dropin.php';
+SEOProStack_Db_Dropin::remove();
 // Turn off unused remote access: the log and backup files and PHP in
 // uploads blocks, and Redirect to the main address's block, which
 // deactivation removes unless a file could not be written then.

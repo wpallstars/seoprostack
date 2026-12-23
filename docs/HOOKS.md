@@ -89,6 +89,7 @@ README.md → Extending describes the most used ones in words.
 | `seoprostack_crawler_sitemap` | filter | supported | 1.3.19 | litespeed | `is_string($url) ? $url : ''` |
 | `seoprostack_dashboard_layout` | filter | supported | 0.5.0 | dashboard layout | `is_array($data) ? $data : array()` |
 | `seoprostack_dashboard_redirect` | filter | internal | 0.3.0 | admin access | `$target ? $target : home_url('/')`; `wp_get_current_user()` |
+| `seoprostack_db_connections_config` | filter | supported | 1.3.243 | db connections | `$config` (`array{persistent: bool, rate: int, retries: int}`) |
 | `seoprostack_duplicate_post_data` | filter | supported | 0.3.0 | duplicate posts | `$data`; `$post` |
 | `seoprostack_duplicate_skip_meta` | filter | supported | 0.3.0 | duplicate posts | `string[]` meta keys, by default `_edit_lock`, `_edit_last`, `_wp_old_slug`, `_wp_old_date`, `_thumbnail_id`, `_wp_page_template`, `_wp_trash_meta_status`, `_wp_trash_meta_time`, `_encloseme` and more (see the call) |
 | `seoprostack_editor_dev_panels` | filter | supported | 1.3.41 | editor dev tab | `self::PANELS` |
