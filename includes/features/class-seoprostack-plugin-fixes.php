@@ -190,6 +190,17 @@
  * constant is now 240 seconds unless the site defines it, so each turn ends
  * cleanly and the next one, 10 minutes later, carries on
  * (seoprostack_litespeed_crawler_duration filter; 0 leaves it alone).
+ * LiteSpeed Cache 7.x also defaults to 3 concurrent curl_multi threads with
+ * 500 microseconds between requests (LITESPEED_CRAWLER_THREADS and
+ * LITESPEED_CRAWLER_USLEEP constants; DB writes to crawler-threads and
+ * crawler-usleep are ignored), which can overwhelm shared hosting accounts
+ * that cap new MySQL connections per second across all installs under one
+ * system user. LITESPEED_CRAWLER_THREADS is now 1 and
+ * LITESPEED_CRAWLER_USLEEP is now 1000000 (1 second) unless the site defines
+ * them (seoprostack_litespeed_crawler_threads and
+ * seoprostack_litespeed_crawler_usleep filters; 0 leaves LiteSpeed Cache's
+ * own defaults), and SEOProStack_Litespeed_Crawler coordinates turns across
+ * installs of the same system user.
  *
  * WordPress 6.9 and later (checked up to 7.1.3 and trunk) compare a table's
  * column type with the lower-case type in a plugin's CREATE TABLE statement
@@ -545,6 +556,12 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
     /** LiteSpeed Cache crawler turn, in seconds: under the 300 seconds LiteSpeed hosts such as Hostinger allow a request. */
     const LSC_CRAWLER_DURATION = 240;
 
+    /** LiteSpeed Cache crawler concurrent threads: 1 avoids bursting shared hosts' new-connection-per-second caps. */
+    const LSC_CRAWLER_THREADS = 1;
+
+    /** LiteSpeed Cache crawler delay between requests, in microseconds (1 second). */
+    const LSC_CRAWLER_USLEEP = 1000000;
+
     /** Burst Statistics' option that is set while its lookup-table upgrade is pending. */
     const BURST_UPGRADE = 'burst_db_upgrade_upgrade_lookup_tables';
 
@@ -648,9 +665,14 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
             // Before Fluent Forms Pro's handler, which uses priority 10.
             add_action('wp_ajax_nopriv_fluentform_delete_uploaded_file', array(__CLASS__, 'fluentforms_file_delete_nonce'), 9);
         }
-        // Now (init, priority 0): LiteSpeed Cache reads the constant when a
+        // Now (init, priority 0): LiteSpeed Cache reads the constants when a
         // crawl starts and in its role simulation (init, priority 5).
         self::litespeed_crawler_duration();
+        self::litespeed_crawler_threads();
+        self::litespeed_crawler_usleep();
+        if (defined('LSCWP_V') && class_exists('SEOProStack_Litespeed_Crawler')) {
+            SEOProStack_Litespeed_Crawler::hook_cron_gate();
+        }
         // wp-cron.php defines DOING_CRON before loading WordPress; WP-CLI
         // runs tasks (wp cron event run) without it.
         if (wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
@@ -763,6 +785,48 @@ class SEOProStack_Plugin_Fixes extends SEOProStack_Feature {
         if ($seconds > 0) {
             // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- LiteSpeed Cache's own constant, which it reads.
             define('LITESPEED_CRAWLER_DURATION', $seconds);
+        }
+    }
+
+    /**
+     * Limit LiteSpeed Cache's crawler to one concurrent thread (see the file
+     * docblock), unless the site defines its own constant.
+     */
+    private static function litespeed_crawler_threads() {
+        if (!defined('LSCWP_V') || defined('LITESPEED_CRAWLER_THREADS')) {
+            return;
+        }
+
+        /**
+         * Filter how many concurrent threads LiteSpeed Cache's crawler uses.
+         *
+         * @param int $threads Threads; 0 leaves LiteSpeed Cache's own 3.
+         */
+        $threads = (int) apply_filters('seoprostack_litespeed_crawler_threads', self::LSC_CRAWLER_THREADS);
+        if ($threads > 0) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- LiteSpeed Cache's own constant, which it reads.
+            define('LITESPEED_CRAWLER_THREADS', $threads);
+        }
+    }
+
+    /**
+     * Pause between LiteSpeed Cache's crawler requests (see the file
+     * docblock), unless the site defines its own constant.
+     */
+    private static function litespeed_crawler_usleep() {
+        if (!defined('LSCWP_V') || defined('LITESPEED_CRAWLER_USLEEP')) {
+            return;
+        }
+
+        /**
+         * Filter how long LiteSpeed Cache's crawler waits between requests, in microseconds.
+         *
+         * @param int $microseconds Microseconds; 0 leaves LiteSpeed Cache's own 500.
+         */
+        $microseconds = (int) apply_filters('seoprostack_litespeed_crawler_usleep', self::LSC_CRAWLER_USLEEP);
+        if ($microseconds > 0) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- LiteSpeed Cache's own constant, which it reads.
+            define('LITESPEED_CRAWLER_USLEEP', $microseconds);
         }
     }
 

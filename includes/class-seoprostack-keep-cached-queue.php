@@ -295,6 +295,7 @@ final class SEOProStack_Keep_Cached_Queue {
     private static function start_preload(array $latest, $gave_up) {
         $crawl = $latest['crawl'] || ($gave_up && SEOProStack_Keep_Cached_Requests::litespeed_crawler());
         if ($crawl && class_exists('SEOProStack_Litespeed_Crawler')) {
+            // Respects the per-UID crawler slot lock; if another install is crawling, LiteSpeed Cache's scheduled turns pick it up later.
             SEOProStack_Litespeed_Crawler::start();
         }
         if ($latest['preload'] && SEOProStack_Keep_Cached_Requests::wp_optimize_preloads() && !wp_next_scheduled(self::WPO_PRELOAD)) {

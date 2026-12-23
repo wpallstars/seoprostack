@@ -142,6 +142,9 @@ README.md → Extending describes the most used ones in words.
 | `seoprostack_lists_page` | filter | supported | 1.3.68 | reaction access | `(int) $cached` |
 | `seoprostack_lists_register_url` | filter | supported | 1.3.63 | post reactions | `$register` |
 | `seoprostack_litespeed_crawler_duration` | filter | supported | 1.3.19 | plugin fixes | `self::LSC_CRAWLER_DURATION` |
+| `seoprostack_litespeed_crawler_slots` | filter | supported | 1.3.243 | litespeed crawler | `self::SLOTS` |
+| `seoprostack_litespeed_crawler_threads` | filter | supported | 1.3.243 | plugin fixes | `self::LSC_CRAWLER_THREADS` |
+| `seoprostack_litespeed_crawler_usleep` | filter | supported | 1.3.243 | plugin fixes | `self::LSC_CRAWLER_USLEEP` |
 | `seoprostack_magic_login_allowed` | filter | supported | 0.3.0 | magic login | `$allowed`; `$user` |
 | `seoprostack_magic_login_email` | filter | supported | 0.3.0 | magic login | `array{to: string, subject: string, message: string, headers: array}` (all four keys are used by `wp_mail()`, keep them); `$user`, `$link` |
 | `seoprostack_magic_login_ip_limit` | filter | supported | 0.3.0 | magic login | `self::IP_LIMIT` |

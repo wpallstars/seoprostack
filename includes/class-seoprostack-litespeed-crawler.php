@@ -70,6 +70,12 @@ final class SEOProStack_Litespeed_Crawler {
     /** Only an address we wrote through LiteSpeed's API belongs to us. */
     const MANAGED = 'seoprostack_managed_origin';
 
+    /** Most crawler turns running at once across all installs of this system user. */
+    const SLOTS = 1;
+
+    /** LiteSpeed Cache's scheduled crawler WP-Cron hook. */
+    const CRON_HOOK = 'litespeed_task_crawler';
+
     /**
      * The crawler's state, found once per request.
      *
@@ -78,11 +84,19 @@ final class SEOProStack_Litespeed_Crawler {
     private static $state = null;
 
     /**
+     * The open lock file holding this crawler turn's slot, or null.
+     *
+     * @var resource|null
+     */
+    private static $slot = null;
+
+    /**
      * Register hooks (Hosting needs on).
      */
     public static function init() {
         // Site Health also runs its tests from cron, outside wp-admin.
         add_filter('site_status_tests', array(__CLASS__, 'tests'));
+        self::hook_cron_gate();
         // 'learn' is hooked at shutdown by Hosting needs' boot, enabled or not.
         if (!is_admin()) {
             return;
@@ -90,6 +104,158 @@ final class SEOProStack_Litespeed_Crawler {
         add_action('admin_post_' . self::ACTION, array(__CLASS__, 'act'));
         add_action('admin_notices', array(__CLASS__, 'notice'));
         add_filter('removable_query_args', array(__CLASS__, 'removable_query_args'));
+    }
+
+    /**
+     * Gate LiteSpeed Cache's scheduled cron and async crawler handler so at
+     * most SLOTS installs sharing the same system user crawl at once. Safe to
+     * call more than once (WordPress deduplicates identical callbacks).
+     */
+    public static function hook_cron_gate() {
+        add_action(self::CRON_HOOK, array(__CLASS__, 'before_cron'), 0);
+        add_action('wp_ajax_async_litespeed', array(__CLASS__, 'before_async'), 0);
+        add_action('wp_ajax_nopriv_async_litespeed', array(__CLASS__, 'before_async'), 0);
+        add_action('wp_ajax_async_litespeed', array(__CLASS__, 'release_slot'), PHP_INT_MAX);
+        add_action('wp_ajax_nopriv_async_litespeed', array(__CLASS__, 'release_slot'), PHP_INT_MAX);
+    }
+
+    /**
+     * Defer a scheduled crawler turn when another install of the same system
+     * user already holds a crawler slot, without starting LiteSpeed Cache's
+     * handler or leaving a stale lane PID file.
+     */
+    public static function before_cron() {
+        if (self::slot_available()) {
+            return;
+        }
+        remove_action(self::CRON_HOOK, 'LiteSpeed\Crawler::start_async_cron', 10);
+        remove_action(self::CRON_HOOK, array('LiteSpeed\Crawler', 'start_async_cron'), 10);
+    }
+
+    /**
+     * Hold a UID-scoped crawler slot for the duration of an async crawler
+     * turn, or skip the handler cleanly when another install already holds it.
+     */
+    public static function before_async() {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- LiteSpeed Cache verifies its own async hash; we only check whether this request is a crawler turn.
+        $type = isset($_REQUEST['litespeed_type']) && is_string($_REQUEST['litespeed_type']) ? sanitize_key(wp_unslash($_REQUEST['litespeed_type'])) : '';
+        if ('crawler' !== $type && 'crawler_force' !== $type) {
+            return;
+        }
+        if (self::take_slot()) {
+            add_action('shutdown', array(__CLASS__, 'release_slot'), PHP_INT_MAX);
+            return;
+        }
+        $hook = current_action();
+        if (is_string($hook) && '' !== $hook) {
+            remove_action($hook, 'LiteSpeed\Task::async_litespeed_handler', 10);
+            remove_action($hook, array('LiteSpeed\Task', 'async_litespeed_handler'), 10);
+        }
+    }
+
+    /**
+     * Take one of the hosting account's crawler slots without waiting (SLOTS).
+     * Mirrors SEOProStack_Keep_Cached_Queue::take_slot(): a lock file in the
+     * system's temporary folder named with the system user's ID, so every
+     * install of that user shares the same slots. The system releases the lock
+     * when the process ends, even if PHP stops mid-turn.
+     *
+     * @return bool Whether this crawler turn may run.
+     */
+    public static function take_slot() {
+        /**
+         * Filter how many LiteSpeed Cache crawler turns may run at once across
+         * all WordPress installs sharing the same system user ID.
+         *
+         * @param int $slots Slots; values below 1 disable the lock.
+         */
+        $slots = (int) apply_filters('seoprostack_litespeed_crawler_slots', self::SLOTS);
+        if ($slots < 1 || null !== self::$slot) {
+            return true;
+        }
+        $user = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        $dir  = untrailingslashit(sys_get_temp_dir());
+        if (!self::may_use($dir)) {
+            return true;
+        }
+        $busy = false;
+        for ($i = 1; $i <= $slots; $i++) {
+            $file = self::open_slot($dir, $dir . '/seoprostack-lsc-crawler-' . $user . '-' . $i . '.lock');
+            if (!$file) {
+                continue;
+            }
+            $held = 0;
+            if (flock($file, LOCK_EX | LOCK_NB, $held)) {
+                self::$slot = $file;
+                return true;
+            }
+            $busy = $busy || (bool) $held;
+            fclose($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+        }
+        return !$busy;
+    }
+
+    /**
+     * Check whether a crawler slot is free without keeping it held across an
+     * async loopback trigger.
+     *
+     * @return bool
+     */
+    public static function slot_available() {
+        if (null !== self::$slot) {
+            return true;
+        }
+        if (!self::take_slot()) {
+            return false;
+        }
+        self::release_slot();
+        return true;
+    }
+
+    /**
+     * Let this crawler turn's slot go.
+     */
+    public static function release_slot() {
+        if (null === self::$slot) {
+            return;
+        }
+        flock(self::$slot, LOCK_UN);
+        fclose(self::$slot); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+        self::$slot = null;
+    }
+
+    /**
+     * Open one slot's lock file, created if missing.
+     *
+     * @param string $dir  Its folder.
+     * @param string $path The file.
+     * @return resource|false
+     */
+    private static function open_slot($dir, $path) {
+        if (file_exists($path) ? !is_writable($path) : !is_writable($dir)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- a lock file, as fopen() below.
+            return false;
+        }
+        return fopen($path, 'c'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a lock between the account's sites.
+    }
+
+    /**
+     * Whether PHP may open files in this folder under open_basedir.
+     *
+     * @param string $dir Folder, without a trailing slash.
+     * @return bool
+     */
+    private static function may_use($dir) {
+        $allowed = (string) ini_get('open_basedir');
+        if ('' === $allowed) {
+            return true;
+        }
+        foreach (explode(PATH_SEPARATOR, $allowed) as $path) {
+            $path = untrailingslashit($path);
+            if ('' !== $path && 0 === strpos($dir . '/', $path . '/')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -620,7 +786,7 @@ final class SEOProStack_Litespeed_Crawler {
      * @return bool Whether LiteSpeed Cache's code was there to start it.
      */
     public static function start() {
-        if (!is_callable(array('\LiteSpeed\Task', 'async_call'))) {
+        if (!is_callable(array('\LiteSpeed\Task', 'async_call')) || !self::slot_available()) {
             return false;
         }
         \LiteSpeed\Task::async_call('crawler_force');
