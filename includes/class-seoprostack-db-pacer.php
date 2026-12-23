@@ -52,10 +52,14 @@ final class SEOProStack_Db_Pacer {
         $window   = max(0.1, (float) $window);
         $started  = microtime(true);
         $deadline = $started + max(0.0, (float) $max_wait);
+        $slept    = false;
 
         while (true) {
             $wait = self::try_claim_slot($path, $limit, $window, $deadline);
             if ($wait <= 0.0) {
+                if (!$slept) {
+                    return 0.0;
+                }
                 $waited = (microtime(true) - $started) * 1000.0;
                 return $waited >= 1.0 ? round($waited, 2) : 0.0;
             }
@@ -63,6 +67,7 @@ final class SEOProStack_Db_Pacer {
             if ($remaining > 0.0) {
                 $sleep_us = (int) (min(max($wait, 0.01), $remaining) * 1000000.0) + self::jitter_us(5000, 25000);
                 usleep(max(1000, $sleep_us));
+                $slept = true;
             }
         }
     }
