@@ -90,10 +90,20 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
         require_once __DIR__ . '/class-seoprostack-db-connections-admin.php';
         add_action('seoprostack_settings_changed', array(__CLASS__, 'settings_changed'), 10, 2);
         add_filter('site_status_tests', array('SEOProStack_Db_Connections_Admin', 'tests'));
+        self::boot_admin();
+        self::boot_cli_and_cron();
+    }
+
+    /** Register admin panel and admin_init sync hooks. */
+    private static function boot_admin() {
         if (is_admin() && !wp_doing_ajax()) {
             add_action('admin_init', array(__CLASS__, 'maybe_sync'));
             add_action('seoprostack_setting_panel', array('SEOProStack_Db_Connections_Admin', 'panel'));
         }
+    }
+
+    /** Sync on WP-CLI/cron when needed and register the WP-CLI command. */
+    private static function boot_cli_and_cron() {
         $is_cli = defined('WP_CLI') && WP_CLI;
         if (($is_cli || wp_doing_cron()) && self::needs_runtime_sync()) {
             self::sync();

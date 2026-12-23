@@ -154,7 +154,7 @@ class SEOProStack_WPDB extends wpdb {
      * @return bool
      */
     private function run_connect_loop($allow_bail) {
-        $ctx              = $this->build_connect_context();
+        $ctx              = SEOProStack_Db_Host::context($this, (string) $this->dbhost, $this->sps_persistent_enabled, $this->sps_max_retries);
         $try_persistent   = $ctx['persistent'];
         $last_errno       = 0;
         $stale_fast_tried = false;
@@ -178,29 +178,6 @@ class SEOProStack_WPDB extends wpdb {
         }
 
         return $this->finish_failure($allow_bail, $last_errno, $ctx['window'], $ctx['max_wait']);
-    }
-
-    /**
-     * Resolve host, flags, persistent eligibility and pacing parameters.
-     *
-     * @return array{host:string,port:int|null,socket:string|null,flags:int,persistent:bool,window:float,max_wait:float,attempts:int}
-     */
-    private function build_connect_context() {
-        list($host, $port, $socket, $explicit) = $this->resolve_host((string) $this->dbhost);
-        $is_cli       = in_array(PHP_SAPI, array('cli', 'phpdbg'), true);
-        $default_wait = $is_cli ? SEOProStack_Db_Pacer::DEFAULT_CLI_MAX_WAIT : SEOProStack_Db_Pacer::DEFAULT_WEB_MAX_WAIT;
-        $persistent   = !$is_cli && SEOProStack_Db_Host::ini_bool('mysqli.allow_persistent') && (!defined('SEOPROSTACK_DB_PERSISTENT') || (bool) constant('SEOPROSTACK_DB_PERSISTENT')) && ($this->sps_persistent_enabled || $explicit);
-
-        return array(
-            'host'       => $host,
-            'port'       => $port,
-            'socket'     => $socket,
-            'flags'      => defined('MYSQL_CLIENT_FLAGS') ? (int) constant('MYSQL_CLIENT_FLAGS') : 0,
-            'persistent' => $persistent,
-            'window'     => SEOProStack_Db_Host::float_const('SEOPROSTACK_DB_PACE_WINDOW', SEOProStack_Db_Pacer::DEFAULT_WINDOW, 0.1, 10.0),
-            'max_wait'   => SEOProStack_Db_Host::float_const('SEOPROSTACK_DB_PACE_MAX_WAIT', $default_wait, 0.5, 30.0),
-            'attempts'   => $this->sps_max_retries + 1,
-        );
     }
 
     /**
@@ -344,15 +321,5 @@ class SEOProStack_WPDB extends wpdb {
                 $this->dbhost = $original;
             }
         }
-    }
-
-    /**
-     * Parse DB_HOST cleanly even if a leading 'p:' persistent prefix was set.
-     *
-     * @param string $raw_host Raw DB_HOST value.
-     * @return array{0:string,1:int|null,2:string|null,3:bool}
-     */
-    private function resolve_host($raw_host) {
-        return SEOProStack_Db_Host::resolve($this, $raw_host);
     }
 }

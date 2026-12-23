@@ -121,6 +121,34 @@ final class SEOProStack_Db_Host {
     }
 
     /**
+     * Build the full connection context (parsed host, flags, persistent mode,
+     * sliding-window pacing bounds and total attempt count).
+     *
+     * @param wpdb   $wpdb               Database object.
+     * @param string $raw_host           Raw DB_HOST string.
+     * @param bool   $persistent_enabled Whether config allows persistent links.
+     * @param int    $max_retries        Maximum transient retries.
+     * @return array{host:string,port:int|null,socket:string|null,flags:int,persistent:bool,window:float,max_wait:float,attempts:int}
+     */
+    public static function context($wpdb, $raw_host, $persistent_enabled, $max_retries) {
+        list($host, $port, $socket, $explicit) = self::resolve($wpdb, $raw_host);
+        $is_cli       = in_array(PHP_SAPI, array('cli', 'phpdbg'), true);
+        $default_wait = $is_cli ? SEOProStack_Db_Pacer::DEFAULT_CLI_MAX_WAIT : SEOProStack_Db_Pacer::DEFAULT_WEB_MAX_WAIT;
+        $persistent   = !$is_cli && self::ini_bool('mysqli.allow_persistent') && (!defined('SEOPROSTACK_DB_PERSISTENT') || (bool) constant('SEOPROSTACK_DB_PERSISTENT')) && ($persistent_enabled || $explicit);
+
+        return array(
+            'host'       => $host,
+            'port'       => $port,
+            'socket'     => $socket,
+            'flags'      => defined('MYSQL_CLIENT_FLAGS') ? (int) constant('MYSQL_CLIENT_FLAGS') : 0,
+            'persistent' => $persistent,
+            'window'     => self::float_const('SEOPROSTACK_DB_PACE_WINDOW', SEOProStack_Db_Pacer::DEFAULT_WINDOW, 0.1, 10.0),
+            'max_wait'   => self::float_const('SEOPROSTACK_DB_PACE_MAX_WAIT', $default_wait, 0.5, 30.0),
+            'attempts'   => $max_retries + 1,
+        );
+    }
+
+    /**
      * Extract non-zero errno after a failed mysqli_real_connect().
      *
      * @param mysqli $dbh Handle.
