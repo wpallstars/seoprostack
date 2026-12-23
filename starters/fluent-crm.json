@@ -1,14 +1,13 @@
 {
     "name": "FluentCRM",
     "tested": "3.2.5",
-    "updated": "2026-10-01",
-    "notes": "Lists say where a contact came from: one per form or source, named after it (Website Contact Form, Website Newsletter Subscription Form). Tags say who the contact is to you (Customer / Client, Supplier, Staff) and what they are on the website (Website User, Website Editor). Keep both rules when you add more, so any contact's lists and tags read as a short history. Role-based tagging (FluentCRM Pro) tags contacts by their WordPress role. Shop customers and course students (FluentCRM Pro) go to their own list and tag as pending, not subscribed. Signing up from comments, checkout and registration stays off; turn it on in FluentCRM, Settings, and pick the list named after that source.",
+    "updated": "2026-12-23",
+    "notes": "Lists say where a contact came from: one per form or source, named after it (Website Contact Form, Website Newsletter Subscription Form). Personal data (DSAR) requesters stay out of marketing lists; when an existing contact submits a verified request, apply the dsar-verification-required tag until identity and authority are confirmed. Tags say who the contact is to you (Customer / Client, Supplier, Staff), what they are on the website (Website User, Website Editor) and compliance holds (DSAR — Verify Identity Before Disclosure). Keep both rules when you add more, so any contact's lists and tags read as a short history. Role-based tagging (FluentCRM Pro) tags contacts by their WordPress role. Shop customers and course students (FluentCRM Pro) go to their own list and tag as pending, not subscribed. Signing up from comments, checkout and registration stays off; turn it on in FluentCRM, Settings, and pick the list named after that source.",
     "items": {
         "fluentcrm_lists": [
             { "slug": "website-contact-form", "title": "Website Contact Form" },
             { "slug": "website-booking-form", "title": "Website Booking Form" },
             { "slug": "website-newsletter-subscription-form", "title": "Website Newsletter Subscription Form" },
-            { "slug": "data-subject-access-request-form", "title": "Data Subject Access Request Form" },
             { "slug": "website-user-registration-form", "title": "Website User Registration Form" },
             { "slug": "website-post-comment-form", "title": "Website Post Comment Form" },
             { "slug": "website-shop-customers", "title": "Website Shop Customers", "when": "woocommerce" },
@@ -36,7 +35,8 @@
             { "slug": "website-admin", "title": "Website Admin" },
             { "slug": "website-shop-manager", "title": "Website Shop Manager", "when": "woocommerce" },
             { "slug": "website-course-student", "title": "Website Course Student", "when": "tutor" },
-            { "slug": "website-tutor", "title": "Website Tutor", "when": "tutor" }
+            { "slug": "website-tutor", "title": "Website Tutor", "when": "tutor" },
+            { "slug": "dsar-verification-required", "title": "DSAR — Verify Identity Before Disclosure" }
         ],
         "fluentcrm_contact_fields": [
             { "slug": "company", "label": "Company", "type": "text" },

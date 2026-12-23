@@ -2980,6 +2980,7 @@ Deactivating the plugin removes the WebP and AVIF rules from the uploads folderâ
 
 ### Unreleased
 
+- Changed (**Starter data & Website delivery**): removed the `data-subject-access-request-form` marketing list from `starters/fluent-crm.json` and added the `dsar-verification-required` compliance hold tag; added an "Other" relationship option with conditional specify input to the DSAR form in `starters/fluentform.json`; added a **Setup Support Desk: Personal Data Request Verification (Fluent Support)** task with standard DSAR saved-reply templates to `starters/fluent-support.json`; and updated the Agency handover checklist (`starters/agency.json`, `docs/website-delivery.md`) to verify Cloudflare Turnstile, Contact page links (instead of unconfigured `privacy@` emails), retention cron and cross-system identity verification.
 - Fixed (**Block fake script requests**, multisite): read the main site's setting on subsites without `switch_to_blog()`, so anonymous `/wp-json/` index filtering applies across every subsite when enabled on the main site (#1841).
 - Added `wp seoprostack media-storage purge-deleted` (`--attachment=<id>`, `--prefix=<key-prefix>`, or `--all`) to preview queued public-bucket deletions read-only by default and explicitly delete them with `--delete-objects` under the batch lease while skipping keys claimed by live attachments, plus a `deleted queued` count in `media-storage status` (#1831).
 

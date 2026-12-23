@@ -1685,6 +1685,13 @@
                                         "calc_value": "",
                                         "image": "",
                                         "id": 4
+                                    },
+                                    {
+                                        "label": "Other",
+                                        "value": "Other",
+                                        "calc_value": "",
+                                        "image": "",
+                                        "id": 5
                                     }
                                 ],
                                 "calc_value_status": false,
@@ -1718,6 +1725,51 @@
                                 "template": "inputCheckable"
                             },
                             "uniqElKey": "el_1681057098647"
+                        },
+                        {
+                            "index": 10,
+                            "element": "input_text",
+                            "attributes": {
+                                "type": "text",
+                                "name": "otherRelationship",
+                                "value": "",
+                                "id": "",
+                                "class": "",
+                                "placeholder": "Please specify your relationship",
+                                "maxlength": "200"
+                            },
+                            "settings": {
+                                "container_class": "",
+                                "label": "Other relationship",
+                                "admin_field_label": "Other relationship",
+                                "label_placement": "",
+                                "help_message": "",
+                                "validation_rules": {
+                                    "required": {
+                                        "value": true,
+                                        "message": "Please specify your relationship",
+                                        "global": false,
+                                        "global_message": "This field is required"
+                                    }
+                                },
+                                "conditional_logics": {
+                                    "type": "any",
+                                    "status": true,
+                                    "conditions": [
+                                        {
+                                            "field": "dataSubjectAccessTypes",
+                                            "value": "Other",
+                                            "operator": "="
+                                        }
+                                    ]
+                                }
+                            },
+                            "editor_options": {
+                                "title": "Simple Text",
+                                "icon_class": "ff-edit-text",
+                                "template": "inputText"
+                            },
+                            "uniqElKey": "el_1734919200001"
                         },
                         {
                             "index": 9,

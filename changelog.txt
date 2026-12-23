@@ -3,6 +3,7 @@
 Every change to SEO Pro Stack. readme.txt lists the latest version in short.
 
 = Unreleased =
+* Changed (Starter data & Website delivery): removed the Data Subject Access Request Form marketing list from `starters/fluent-crm.json` and added the `dsar-verification-required` compliance hold tag, added a conditional "Other" relationship specify field to the DSAR form in `starters/fluentform.json`, added a Personal Data Request identity verification setup task (including standard DSAR Saved Replies) to `starters/fluent-support.json`, and updated the Agency website-delivery handover checklist (`starters/agency.json`, `docs/website-delivery.md`) to check Cloudflare Turnstile, Contact page links instead of unconfigured `privacy@` emails, retention cron and cross-system verification.
 * Fixed (Security, #1841): Block fake script requests now reads the main site's setting on multisite subsites without `switch_to_blog()`, so anonymous `/wp-json/` index filtering applies across every subsite when enabled on the main site.
 * Added (Media in cloud storage, #1831): `wp seoprostack media-storage purge-deleted` (`--attachment=<id>`, `--prefix=<key-prefix>`, or `--all`) for explicit operator-invoked purging of deleted attachments' public bucket objects (read-only preview by default, `--delete-objects` under the batch lease with live-attachment claim protection), and `deleted queued` count in `media-storage status`. Automatic background jobs continue skipping `delete` jobs.
 
