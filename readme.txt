@@ -151,11 +151,11 @@ Use **Support** in Settings → SEO Pro Stack or [GitHub](https://github.com/wpa
 
 = 1.3.242 =
 * Added: `media-storage purge-deleted` CLI; DSAR verification starters.
-* Fixed: multisite REST index filtering.
+* Fixed: multisite REST filtering.
 
 Older: `changelog.txt`.
 
 == Upgrade Notice ==
 
 = 1.3.242 =
-DSAR verification starters and multisite REST filtering fix.
+DSAR verification starters and multisite REST fix.
