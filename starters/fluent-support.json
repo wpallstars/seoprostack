@@ -1,8 +1,8 @@
 {
     "name": "Fluent Support",
     "tested": "",
-    "updated": "2026-11-20",
-    "notes": "Setup tasks for the Support Desk add-on, added to the Website Setup board (Fluent Boards) when Fluent Support is switched on for a site: the mailbox, business hours and the support page. Added once per site by SEO Pro Stack, or by hand from the Plugins screen. Written for the site owner or their AI assistant, and never ask for a password or key in a task.",
+    "updated": "2026-12-23",
+    "notes": "Setup tasks for the Support Desk add-on, added to the Website Setup board (Fluent Boards) when Fluent Support is switched on for a site: the mailbox, business hours, the support page and personal data request (DSAR) identity verification replies. Added once per site by SEO Pro Stack, or by hand from the Plugins screen. Written for the site owner or their AI assistant, and never ask for a password or key in a task.",
     "items": {
         "fluentboards_tasks": [
             {
@@ -25,6 +25,13 @@
                 "when": "fluent-support",
                 "addon": "fluent-support",
                 "description": "Customers see their tickets, and can open a new one, on a page of your site. Fluent Support makes that page from its portal block.\n\n1. In WordPress, go to **Pages → Add New**, title it *Support* and add the **Fluent Support Portal** block (or the shortcode `[fluent_support_portal]`). Publish it.\n2. Open **Fluent Support → Settings**, find the customer portal setting, choose that page as the portal page and save.\n3. Add the page to your menu or footer, so customers find it, and link to it from your contact page.\n4. Open the page in a private window, create a customer account or sign in, and open a test ticket. Check it shows under **Fluent Support → Tickets**.\n\nDone when a customer can open the Support page, send a ticket and see the answer."
+            },
+            {
+                "board": "Website Setup",
+                "title": "Setup Support Desk: Personal Data Request Verification (Fluent Support)",
+                "when": "fluent-support",
+                "addon": "fluent-support",
+                "description": "Never disclose, change or delete personal data from a support ticket until you have verified the requester's identity — and, for third-party requests (including spouses or relatives), signed written authorisation from the data subject. Email confirmation alone only proves control of an inbox.\n\n1. Open **Fluent Support → Saved Replies** and add three standard DSAR replies:\n   - **DSAR — Request Proof of Identity**: explain that where there is reasonable doubt about identity before disclosing, correcting or deleting personal data, you need proportionate confirmation of identity (such as an existing order/invoice reference or redacted ID check, never passwords or card numbers). Note that the statutory response deadline (four weeks, or one calendar month where UK/EU GDPR applies) pauses only while that reasonable identity request is outstanding.\n   - **DSAR — Third-Party Written Authorisation Required**: explain that requests made on behalf of another person (including a spouse or relative) require signed written authorisation from the data subject naming the representative and scope, plus proportionate identity verification for both parties.\n   - **DSAR — Unable to Verify / Declined**: explain that because identity or written authority could not be verified (or no personal data is held / a statutory exemption applies), no personal data can be disclosed or deleted, and note the requester's right to complain to the relevant data protection authority.\n2. Confirm that **Tools → Personal Data Requests** (when SEO Pro Cookie Consent's Personal data requests feature is enabled) is used as the single record of verification before running any WordPress Export/Erase or editing/deleting FluentCRM or Fluent Support records.\n3. Never confirm whether an account exists for a third-party email in customer-visible replies until identity and authority are verified; keep cross-system checks strictly inside internal agent notes.\n\nDone when all three DSAR saved replies are saved under **Fluent Support → Saved Replies** and staff know to verify identity before acting on any personal data request."
             }
         ]
     }

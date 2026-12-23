@@ -31,8 +31,11 @@ Task: **How to: Build a Client Website from the Template**.
    pictures, plain slugs, search engines allowed once live.
 9. Check before handover: phone and computer, light and dark, every link, the
    form, legal pages (privacy policy with the client's country and data
-   protection registration if applicable, personal data request workflow, terms
-   and cookies), **Site Health**.
+   protection registration if applicable, Contact page links rather than
+   unconfigured `privacy@` addresses, personal data request form with
+   Cloudflare Turnstile, active retention cron and identity-verification
+   workflow across WordPress, FluentCRM and Fluent Support, terms and cookies),
+   **Site Health**.
 10. Move the card to **Client review**; **Done** when the client approves.
 
 Done when no template words or keys are left and the client has approved.
