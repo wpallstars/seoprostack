@@ -41,6 +41,8 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-slot-lock.php';
+
 final class SEOProStack_Litespeed_Crawler {
 
     /** admin-post action; each fix's nonce adds its name. */
@@ -73,6 +75,12 @@ final class SEOProStack_Litespeed_Crawler {
     /** Most crawler turns running at once across all installs of this system user. */
     const SLOTS = 1;
 
+    /** Prefix for per-UID crawler slot lock files. */
+    const SLOT_PREFIX = 'seoprostack-lsc-crawler';
+
+    /** LiteSpeed Cache's crawler class name. */
+    const CRAWLER_CLASS = 'LiteSpeed\Crawler';
+
     /** LiteSpeed Cache's scheduled crawler WP-Cron hook. */
     const CRON_HOOK = 'litespeed_task_crawler';
 
@@ -82,13 +90,6 @@ final class SEOProStack_Litespeed_Crawler {
      * @var array|null
      */
     private static $state = null;
-
-    /**
-     * The open lock file holding this crawler turn's slot, or null.
-     *
-     * @var resource|null
-     */
-    private static $slot = null;
 
     /**
      * Register hooks (Hosting needs on).
@@ -128,8 +129,8 @@ final class SEOProStack_Litespeed_Crawler {
         if (self::slot_available()) {
             return;
         }
-        remove_action(self::CRON_HOOK, 'LiteSpeed\Crawler::start_async_cron', 10);
-        remove_action(self::CRON_HOOK, array('LiteSpeed\Crawler', 'start_async_cron'), 10);
+        remove_action(self::CRON_HOOK, self::CRAWLER_CLASS . '::start_async_cron', 10);
+        remove_action(self::CRON_HOOK, array(self::CRAWLER_CLASS, 'start_async_cron'), 10);
     }
 
     /**
@@ -170,29 +171,7 @@ final class SEOProStack_Litespeed_Crawler {
          * @param int $slots Slots; values below 1 disable the lock.
          */
         $slots = (int) apply_filters('seoprostack_litespeed_crawler_slots', self::SLOTS);
-        if ($slots < 1 || null !== self::$slot) {
-            return true;
-        }
-        $user = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
-        $dir  = untrailingslashit(sys_get_temp_dir());
-        if (!self::may_use($dir)) {
-            return true;
-        }
-        $busy = false;
-        for ($i = 1; $i <= $slots; $i++) {
-            $file = self::open_slot($dir, $dir . '/seoprostack-lsc-crawler-' . $user . '-' . $i . '.lock');
-            if (!$file) {
-                continue;
-            }
-            $held = 0;
-            if (flock($file, LOCK_EX | LOCK_NB, $held)) {
-                self::$slot = $file;
-                return true;
-            }
-            $busy = $busy || (bool) $held;
-            fclose($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-        }
-        return !$busy;
+        return SEOProStack_Slot_Lock::take(self::SLOT_PREFIX, $slots);
     }
 
     /**
@@ -202,7 +181,7 @@ final class SEOProStack_Litespeed_Crawler {
      * @return bool
      */
     public static function slot_available() {
-        if (null !== self::$slot) {
+        if (SEOProStack_Slot_Lock::has(self::SLOT_PREFIX)) {
             return true;
         }
         if (!self::take_slot()) {
@@ -216,46 +195,7 @@ final class SEOProStack_Litespeed_Crawler {
      * Let this crawler turn's slot go.
      */
     public static function release_slot() {
-        if (null === self::$slot) {
-            return;
-        }
-        flock(self::$slot, LOCK_UN);
-        fclose(self::$slot); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-        self::$slot = null;
-    }
-
-    /**
-     * Open one slot's lock file, created if missing.
-     *
-     * @param string $dir  Its folder.
-     * @param string $path The file.
-     * @return resource|false
-     */
-    private static function open_slot($dir, $path) {
-        if (file_exists($path) ? !is_writable($path) : !is_writable($dir)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- a lock file, as fopen() below.
-            return false;
-        }
-        return fopen($path, 'c'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a lock between the account's sites.
-    }
-
-    /**
-     * Whether PHP may open files in this folder under open_basedir.
-     *
-     * @param string $dir Folder, without a trailing slash.
-     * @return bool
-     */
-    private static function may_use($dir) {
-        $allowed = (string) ini_get('open_basedir');
-        if ('' === $allowed) {
-            return true;
-        }
-        foreach (explode(PATH_SEPARATOR, $allowed) as $path) {
-            $path = untrailingslashit($path);
-            if ('' !== $path && 0 === strpos($dir . '/', $path . '/')) {
-                return true;
-            }
-        }
-        return false;
+        SEOProStack_Slot_Lock::release(self::SLOT_PREFIX);
     }
 
     /**
@@ -264,10 +204,10 @@ final class SEOProStack_Litespeed_Crawler {
      * @return bool
      */
     private static function loaded() {
-        return class_exists('LiteSpeed\Crawler') && class_exists('LiteSpeed\Crawler_Map')
-            && is_callable(array('LiteSpeed\Crawler', 'get_summary')) && is_callable(array('LiteSpeed\Crawler', 'cls'))
-            && method_exists('LiteSpeed\Crawler', 'get_crawler_duration') && method_exists('LiteSpeed\Crawler', 'json_local_path')
-            && method_exists('LiteSpeed\Crawler', 'Release_lane') && method_exists('LiteSpeed\Crawler_Map', 'list_blacklist');
+        return class_exists(self::CRAWLER_CLASS) && class_exists('LiteSpeed\Crawler_Map')
+            && is_callable(array(self::CRAWLER_CLASS, 'get_summary')) && is_callable(array(self::CRAWLER_CLASS, 'cls'))
+            && method_exists(self::CRAWLER_CLASS, 'get_crawler_duration') && method_exists(self::CRAWLER_CLASS, 'json_local_path')
+            && method_exists(self::CRAWLER_CLASS, 'Release_lane') && method_exists('LiteSpeed\Crawler_Map', 'list_blacklist');
     }
 
     /**

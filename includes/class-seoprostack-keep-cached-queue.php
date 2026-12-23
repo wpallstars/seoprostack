@@ -16,6 +16,8 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-slot-lock.php';
+
 final class SEOProStack_Keep_Cached_Queue {
 
     /** WP-Cron hook for each batch. */
@@ -57,8 +59,8 @@ final class SEOProStack_Keep_Cached_Queue {
      */
     const SLOTS = 2;
 
-    /** The slot this batch holds: an open file it has locked, or null. */
-    private static $slot = null;
+    /** Prefix for this queue's per-UID slot lock files. */
+    const SLOT_PREFIX = 'seoprostack-fill';
 
     /**
      * Pages waiting, with defaults.
@@ -325,77 +327,14 @@ final class SEOProStack_Keep_Cached_Queue {
      */
     public static function take_slot() {
         $slots = (int) apply_filters('seoprostack_keep_cached_slots', self::SLOTS);
-        if ($slots < 1 || null !== self::$slot) {
-            return true;
-        }
-        $user = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
-        $dir  = untrailingslashit(sys_get_temp_dir());
-        if (!self::may_use($dir)) {
-            return true;
-        }
-        $busy = false;
-        for ($i = 1; $i <= $slots; $i++) {
-            $file = self::open_slot($dir, $dir . '/seoprostack-fill-' . $user . '-' . $i . '.lock');
-            if (!$file) {
-                continue;
-            }
-            $held = 0;
-            if (flock($file, LOCK_EX | LOCK_NB, $held)) {
-                self::$slot = $file;
-                return true;
-            }
-            $busy = $busy || (bool) $held;
-            fclose($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-        }
-        return !$busy;
-    }
-
-    /**
-     * Open one slot's lock file, created if missing.
-     *
-     * @param string $dir  Its folder.
-     * @param string $path The file.
-     * @return resource|false
-     */
-    private static function open_slot($dir, $path) {
-        if (file_exists($path) ? !is_writable($path) : !is_writable($dir)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- a lock file, as fopen() below.
-            return false;
-        }
-        return fopen($path, 'c'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a lock between the account's sites.
-    }
-
-    /**
-     * Whether PHP may open files in this folder: some hosts limit it to the
-     * site's own (open_basedir), where checking the folder at all would log
-     * a warning with every batch.
-     *
-     * @param string $dir Folder, without a trailing slash.
-     * @return bool
-     */
-    private static function may_use($dir) {
-        $allowed = (string) ini_get('open_basedir');
-        if ('' === $allowed) {
-            return true;
-        }
-        foreach (explode(PATH_SEPARATOR, $allowed) as $path) {
-            $path = untrailingslashit($path);
-            if ('' !== $path && 0 === strpos($dir . '/', $path . '/')) {
-                return true;
-            }
-        }
-        return false;
+        return SEOProStack_Slot_Lock::take(self::SLOT_PREFIX, $slots);
     }
 
     /**
      * Let this batch's slot go.
      */
     public static function release_slot() {
-        if (null === self::$slot) {
-            return;
-        }
-        flock(self::$slot, LOCK_UN);
-        fclose(self::$slot); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-        self::$slot = null;
+        SEOProStack_Slot_Lock::release(self::SLOT_PREFIX);
     }
 
     /**
