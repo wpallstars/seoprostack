@@ -68,7 +68,7 @@ final class SEOProStack_Db_Connections_Cli {
 
     /** Reset per-UID pacing and retry statistics. */
     private static function reset_stats() {
-        if (SEOProStack_Db_Pacer::reset_stats()) {
+        if (SEOProStack_Db_Stats::reset()) {
             WP_CLI::success('Reset per-UID database connection pacing stats.');
             return;
         }
@@ -80,7 +80,7 @@ final class SEOProStack_Db_Connections_Cli {
         $config = SEOProStack_Db_Connections::config();
         $disk   = SEOProStack_Db_Dropin::inspect($config);
         $info   = SEOProStack_Db_Connections::runtime_info();
-        $stats  = SEOProStack_Db_Pacer::read_stats();
+        $stats  = SEOProStack_Db_Stats::read();
 
         $rows = array(
             array('field' => 'enabled', 'value' => SEOProStack_Db_Connections::enabled() ? 'yes' : 'no'),
@@ -91,7 +91,7 @@ final class SEOProStack_Db_Connections_Cli {
             array('field' => 'persistent_ini', 'value' => $info['persistent_ini'] ? 'yes' : 'no'),
             array('field' => 'rate_limit', 'value' => $config['rate'] . '/s'),
             array('field' => 'active_window_conns', 'value' => (string) SEOProStack_Db_Pacer::active_count()),
-            array('field' => 'uid', 'value' => (string) SEOProStack_Db_Pacer::uid()),
+            array('field' => 'uid', 'value' => (string) SEOProStack_Db_Lock_Io::uid()),
             array('field' => 'pace_file', 'value' => SEOProStack_Db_Pacer::pace_path()),
             array('field' => 'paced_total', 'value' => (string) $stats['paced']),
             array('field' => 'max_pace_ms', 'value' => (string) $stats['max_pace_ms']),

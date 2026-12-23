@@ -1,11 +1,7 @@
 <?php
 /**
- * Rare-event per-UID database connection statistics for SEO Pro Stack's
- * Database connections feature.
- *
- * Written only when a connection actually waits in the pacer, retries a
- * transient refusal, falls back from persistent mode, or fails completely
- * (zero file I/O on normal web requests).
+ * Rare-event per-UID database connection statistics and pure-PHP config/mysqli
+ * helpers for SEO Pro Stack's Database connections feature.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  * SPDX-FileCopyrightText: 2026 Marcus Quinn
@@ -40,17 +36,13 @@ final class SEOProStack_Db_Stats {
             return;
         }
         $path = self::stats_path();
-        if ('' === $path) {
-            return;
-        }
-        $fh = SEOProStack_Db_Pacer::open_locked($path);
+        $fh   = '' !== $path ? SEOProStack_Db_Lock_Io::open_locked($path) : null;
         if (null === $fh) {
             return;
         }
-        $stats = self::decode(SEOProStack_Db_Pacer::read_all($fh));
-        $stats = self::apply_event($stats, $paced_ms, $retries, $fallback, $failed, $last_err);
+        $stats = self::apply_event(self::decode(SEOProStack_Db_Lock_Io::read_all($fh)), $paced_ms, $retries, $fallback, $failed, $last_err);
         self::write_locked($fh, $stats);
-        SEOProStack_Db_Pacer::close_locked($fh);
+        SEOProStack_Db_Lock_Io::close_locked($fh);
     }
 
     /**
@@ -60,15 +52,12 @@ final class SEOProStack_Db_Stats {
      */
     public static function read() {
         $path = self::stats_path();
-        if ('' === $path || !is_file($path)) {
-            return self::empty_stats();
-        }
-        $fh = SEOProStack_Db_Pacer::open_locked($path);
+        $fh   = '' !== $path && is_file($path) ? SEOProStack_Db_Lock_Io::open_locked($path) : null;
         if (null === $fh) {
             return self::empty_stats();
         }
-        $raw = SEOProStack_Db_Pacer::read_all($fh);
-        SEOProStack_Db_Pacer::close_locked($fh);
+        $raw = SEOProStack_Db_Lock_Io::read_all($fh);
+        SEOProStack_Db_Lock_Io::close_locked($fh);
         return self::decode($raw);
     }
 
@@ -82,12 +71,12 @@ final class SEOProStack_Db_Stats {
         if ('' === $path || !is_file($path)) {
             return true;
         }
-        $fh = SEOProStack_Db_Pacer::open_locked($path);
+        $fh = SEOProStack_Db_Lock_Io::open_locked($path);
         if (null === $fh) {
             return false;
         }
         self::write_locked($fh, self::empty_stats());
-        SEOProStack_Db_Pacer::close_locked($fh);
+        SEOProStack_Db_Lock_Io::close_locked($fh);
         return true;
     }
 
@@ -97,61 +86,7 @@ final class SEOProStack_Db_Stats {
      * @return string
      */
     public static function stats_path() {
-        return SEOProStack_Db_Pacer::temp_file(self::STATS_PREFIX . SEOProStack_Db_Pacer::uid() . '.json');
-    }
-
-    /**
-     * Parse a boolean php.ini directive safely across PHP 7.4 - 8.5.
-     *
-     * @param string $key INI directive name.
-     * @return bool
-     */
-    public static function ini_bool($key) {
-        $val = ini_get($key);
-        return false !== $val && in_array(strtolower(trim((string) $val)), array('1', 'on', 'true', 'yes'), true);
-    }
-
-    /**
-     * Read a bounded integer from an associative config array.
-     *
-     * @param array  $arr     Config array.
-     * @param string $key     Key name.
-     * @param int    $default Fallback.
-     * @param int    $min     Minimum.
-     * @param int    $max     Maximum.
-     * @return int
-     */
-    public static function int_val(array $arr, $key, $default, $min, $max) {
-        $val = isset($arr[$key]) && is_numeric($arr[$key]) ? (int) $arr[$key] : $default;
-        return max($min, min($max, $val));
-    }
-
-    /**
-     * Read a bounded integer constant if defined.
-     *
-     * @param string $name    Constant name.
-     * @param int    $default Fallback.
-     * @param int    $min     Minimum.
-     * @param int    $max     Maximum.
-     * @return int
-     */
-    public static function int_const($name, $default, $min, $max) {
-        $val = defined($name) && is_numeric(constant($name)) ? (int) constant($name) : $default;
-        return max($min, min($max, $val));
-    }
-
-    /**
-     * Read a bounded float constant if defined.
-     *
-     * @param string $name    Constant name.
-     * @param float  $default Fallback.
-     * @param float  $min     Minimum.
-     * @param float  $max     Maximum.
-     * @return float
-     */
-    public static function float_const($name, $default, $min, $max) {
-        $val = defined($name) && is_numeric(constant($name)) ? (float) constant($name) : $default;
-        return max($min, min($max, $val));
+        return SEOProStack_Db_Lock_Io::temp_file(self::STATS_PREFIX . SEOProStack_Db_Lock_Io::uid() . '.json');
     }
 
     /**

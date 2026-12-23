@@ -3,10 +3,6 @@
  * Per-UID sliding-window database connection pacer for SEO Pro Stack's
  * Database connections feature.
  *
- * Pure PHP (no WordPress plugin API dependencies) so it can run inside
- * wp-content/db.php during require_wp_db(), before WordPress loads plugins or
- * connects to the database. Rare-event statistics live in SEOProStack_Db_Stats.
- *
  * SPDX-License-Identifier: GPL-3.0-or-later
  * SPDX-FileCopyrightText: 2026 Marcus Quinn
  * Additional terms (GPL-3.0 section 7(b)): SEOPROSTACK-ATTRIBUTION.txt
@@ -20,6 +16,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+require_once __DIR__ . '/class-seoprostack-db-lock-io.php';
 require_once __DIR__ . '/class-seoprostack-db-stats.php';
 
 final class SEOProStack_Db_Pacer {
@@ -79,7 +76,7 @@ final class SEOProStack_Db_Pacer {
     public static function record($limit, $window = self::DEFAULT_WINDOW) {
         $limit = (int) $limit;
         $path  = $limit > 0 ? self::pace_path() : '';
-        $fh    = '' !== $path ? self::open_locked($path) : null;
+        $fh    = '' !== $path ? SEOProStack_Db_Lock_Io::open_locked($path) : null;
         if (null === $fh) {
             return;
         }
@@ -87,7 +84,7 @@ final class SEOProStack_Db_Pacer {
         $times   = self::read_window($fh, $now, max(0.1, (float) $window));
         $times[] = $now;
         self::write_window($fh, self::trim_window($times, $limit));
-        self::close_locked($fh);
+        SEOProStack_Db_Lock_Io::close_locked($fh);
     }
 
     /**
@@ -98,44 +95,13 @@ final class SEOProStack_Db_Pacer {
      */
     public static function active_count($window = self::DEFAULT_WINDOW) {
         $path = self::pace_path();
-        $fh   = '' !== $path && is_file($path) ? self::open_locked($path) : null;
+        $fh   = '' !== $path && is_file($path) ? SEOProStack_Db_Lock_Io::open_locked($path) : null;
         if (null === $fh) {
             return 0;
         }
         $count = count(self::read_window($fh, microtime(true), max(0.1, (float) $window)));
-        self::close_locked($fh);
+        SEOProStack_Db_Lock_Io::close_locked($fh);
         return $count;
-    }
-
-    /**
-     * Delegate rare-event recording to SEOProStack_Db_Stats.
-     *
-     * @param float $paced_ms Milliseconds waited in the pacer.
-     * @param int   $retries  Retries executed.
-     * @param bool  $fallback Fell back from persistent.
-     * @param bool  $failed   All attempts failed.
-     * @param int   $last_err Last mysqli errno.
-     */
-    public static function note_event($paced_ms, $retries, $fallback, $failed, $last_err = 0) {
-        SEOProStack_Db_Stats::note_event($paced_ms, $retries, $fallback, $failed, $last_err);
-    }
-
-    /**
-     * Read per-UID protective event statistics.
-     *
-     * @return array{since:int,paced:int,max_pace_ms:int,last_paced:int,retried:int,retry_attempts:int,last_retried:int,fallbacks:int,failed:int,last_failed:int,last_errno:int}
-     */
-    public static function read_stats() {
-        return SEOProStack_Db_Stats::read();
-    }
-
-    /**
-     * Reset per-UID statistics.
-     *
-     * @return bool
-     */
-    public static function reset_stats() {
-        return SEOProStack_Db_Stats::reset();
     }
 
     /**
@@ -144,29 +110,7 @@ final class SEOProStack_Db_Pacer {
      * @return string
      */
     public static function pace_path() {
-        return self::temp_file(self::PACE_PREFIX . self::uid() . '.dat');
-    }
-
-    /**
-     * Path of the per-UID stats file, or '' if unavailable.
-     *
-     * @return string
-     */
-    public static function stats_path() {
-        return SEOProStack_Db_Stats::stats_path();
-    }
-
-    /**
-     * Effective system user ID.
-     *
-     * @return int
-     */
-    public static function uid() {
-        if (function_exists('posix_geteuid')) {
-            return (int) posix_geteuid();
-        }
-        $uid = getmyuid();
-        return false === $uid ? 0 : (int) $uid;
+        return SEOProStack_Db_Lock_Io::temp_file(self::PACE_PREFIX . SEOProStack_Db_Lock_Io::uid() . '.dat');
     }
 
     /**
@@ -187,91 +131,6 @@ final class SEOProStack_Db_Pacer {
     }
 
     /**
-     * Resolve a file path in the system temp directory if open_basedir and
-     * permissions allow it.
-     *
-     * @param string $name File basename.
-     * @return string
-     */
-    public static function temp_file($name) {
-        $dir = rtrim(sys_get_temp_dir(), '/\\');
-        if ('' === $dir || !self::may_use($dir)) {
-            return '';
-        }
-        $path = $dir . '/' . $name;
-        if (file_exists($path)) {
-            $ok = !is_link($path) && is_writable($path); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- per-UID temp lock file.
-            return $ok ? $path : '';
-        }
-        return is_writable($dir) ? $path : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- per-UID temp lock directory.
-    }
-
-    /**
-     * Open a per-UID temp file with an exclusive flock (mode 0600 on creation).
-     *
-     * @param string $path File path.
-     * @return resource|null
-     */
-    public static function open_locked($path) {
-        $existed = file_exists($path);
-        $fh      = self::quiet_call(function () use ($path) {
-            return fopen($path, 'c+'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- per-UID temp coordination file.
-        });
-        if (!is_resource($fh)) {
-            return null;
-        }
-        if (!$existed) {
-            self::quiet_call(function () use ($path) {
-                return chmod($path, 0600); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- private per-UID temp file.
-            });
-        }
-        if (!flock($fh, LOCK_EX)) {
-            fclose($fh); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- cleanup after failed flock.
-            return null;
-        }
-        return $fh;
-    }
-
-    /**
-     * Unlock and close a locked file handle.
-     *
-     * @param resource $fh Handle.
-     */
-    public static function close_locked($fh) {
-        flock($fh, LOCK_UN);
-        fclose($fh); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- paired with fopen() in open_locked().
-    }
-
-    /**
-     * Read entire contents of a locked handle from byte 0.
-     *
-     * @param resource $fh Locked handle.
-     * @return string
-     */
-    public static function read_all($fh) {
-        rewind($fh);
-        $data = stream_get_contents($fh);
-        return is_string($data) ? $data : '';
-    }
-
-    /**
-     * Invoke a callable with PHP warnings temporarily suppressed without using '@'.
-     *
-     * @param callable $fn Callback to execute.
-     * @return mixed
-     */
-    public static function quiet_call($fn) {
-        set_error_handler(static function () { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- scoped warning suppression for fail-open temp/connect I/O.
-            return true;
-        });
-        try {
-            return $fn();
-        } finally {
-            restore_error_handler();
-        }
-    }
-
-    /**
      * Try once under flock to claim a slot in the sliding window.
      *
      * @param string $path     Per-UID pace file path.
@@ -281,7 +140,7 @@ final class SEOProStack_Db_Pacer {
      * @return float 0.0 if claimed (or lock unavailable), else positive seconds until oldest slot expires.
      */
     private static function try_claim_slot($path, $limit, $window, $deadline) {
-        $fh = self::open_locked($path);
+        $fh = SEOProStack_Db_Lock_Io::open_locked($path);
         if (null === $fh) {
             return 0.0;
         }
@@ -290,11 +149,11 @@ final class SEOProStack_Db_Pacer {
         if (count($times) < $limit || $now >= $deadline) {
             $times[] = $now;
             self::write_window($fh, self::trim_window($times, $limit));
-            self::close_locked($fh);
+            SEOProStack_Db_Lock_Io::close_locked($fh);
             return 0.0;
         }
         $wait = ($times[0] + $window) - $now;
-        self::close_locked($fh);
+        SEOProStack_Db_Lock_Io::close_locked($fh);
         return max(0.01, $wait);
     }
 
@@ -318,7 +177,7 @@ final class SEOProStack_Db_Pacer {
      * @return float[] Sorted active timestamps.
      */
     private static function read_window($fh, $now, $window) {
-        $raw = trim(self::read_all($fh));
+        $raw = trim(SEOProStack_Db_Lock_Io::read_all($fh));
         if ('' === $raw) {
             return array();
         }
@@ -350,25 +209,5 @@ final class SEOProStack_Db_Pacer {
         ftruncate($fh, 0);
         fwrite($fh, implode("\n", $lines) . "\n"); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- per-UID sliding window file under flock.
         fflush($fh);
-    }
-
-    /**
-     * Whether PHP's open_basedir allows accessing this directory without warning.
-     *
-     * @param string $dir Directory without trailing slash.
-     * @return bool
-     */
-    private static function may_use($dir) {
-        $allowed = (string) ini_get('open_basedir');
-        if ('' === $allowed) {
-            return true;
-        }
-        foreach (explode(PATH_SEPARATOR, $allowed) as $path) {
-            $path = rtrim($path, '/\\');
-            if ('' !== $path && 0 === strpos($dir . '/', $path . '/')) {
-                return true;
-            }
-        }
-        return false;
     }
 }

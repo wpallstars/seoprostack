@@ -3,10 +3,6 @@
  * WordPress database class wrapper loaded by wp-content/db.php for SEO Pro
  * Stack's Database connections feature.
  *
- * Adds persistent web connections ('p:' prefix), per-UID sliding-window
- * new-connection pacing (SEOProStack_Db_Pacer), and jittered retry on
- * transient connection-refusal / limit errors without changing query behaviour.
- *
  * SPDX-License-Identifier: GPL-3.0-or-later
  * SPDX-FileCopyrightText: 2026 Marcus Quinn
  * Additional terms (GPL-3.0 section 7(b)): SEOPROSTACK-ATTRIBUTION.txt
@@ -20,6 +16,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+require_once __DIR__ . '/class-seoprostack-db-host.php';
 require_once __DIR__ . '/class-seoprostack-db-pacer.php';
 
 class SEOProStack_WPDB extends wpdb {
@@ -83,10 +80,10 @@ class SEOProStack_WPDB extends wpdb {
      * @param array  $config     Optional drop-in config.
      */
     public function __construct($dbuser, $dbpassword, $dbname, $dbhost, array $config = array()) {
-        $this->sps_dropin_version     = SEOProStack_Db_Stats::int_val($config, 'version', 1, 1, 999);
+        $this->sps_dropin_version     = SEOProStack_Db_Host::int_val($config, 'version', 1, 1, 999);
         $this->sps_persistent_enabled = !isset($config['persistent']) || (bool) $config['persistent'];
-        $this->sps_rate_limit         = SEOProStack_Db_Stats::int_const('SEOPROSTACK_DB_CONN_LIMIT', SEOProStack_Db_Stats::int_val($config, 'rate', self::DEFAULT_RATE_LIMIT, 0, 5000), 0, 5000);
-        $this->sps_max_retries        = SEOProStack_Db_Stats::int_const('SEOPROSTACK_DB_CONNECT_RETRIES', SEOProStack_Db_Stats::int_val($config, 'retries', self::DEFAULT_RETRIES, 0, 10), 0, 10);
+        $this->sps_rate_limit         = SEOProStack_Db_Host::int_const('SEOPROSTACK_DB_CONN_LIMIT', SEOProStack_Db_Host::int_val($config, 'rate', self::DEFAULT_RATE_LIMIT, 0, 5000), 0, 5000);
+        $this->sps_max_retries        = SEOProStack_Db_Host::int_const('SEOPROSTACK_DB_CONNECT_RETRIES', SEOProStack_Db_Host::int_val($config, 'retries', self::DEFAULT_RETRIES, 0, 10), 0, 10);
         if (defined('SEOPROSTACK_DB_PERSISTENT')) {
             $this->sps_persistent_enabled = (bool) constant('SEOPROSTACK_DB_PERSISTENT');
         }
@@ -139,7 +136,7 @@ class SEOProStack_WPDB extends wpdb {
             'dropin_version'        => $this->sps_dropin_version,
             'sapi'                  => PHP_SAPI,
             'persistent_configured' => $this->sps_persistent_enabled,
-            'persistent_ini'        => SEOProStack_Db_Stats::ini_bool('mysqli.allow_persistent'),
+            'persistent_ini'        => SEOProStack_Db_Host::ini_bool('mysqli.allow_persistent'),
             'persistent_used'       => $this->sps_persistent_used,
             'reused'                => $this->sps_reused,
             'rate_limit'            => $this->sps_rate_limit,
@@ -163,7 +160,7 @@ class SEOProStack_WPDB extends wpdb {
         $stale_fast_tried = false;
 
         for ($attempt = 0; $attempt < $ctx['attempts']; $attempt++) {
-            $cached_before = $try_persistent ? self::cached_plinks() : 0;
+            $cached_before = $try_persistent ? SEOProStack_Db_Host::cached_plinks() : 0;
             $this->maybe_pace($attempt, $try_persistent, $cached_before, $ctx['window'], $ctx['max_wait']);
 
             $errno = $this->attempt_once($ctx, $try_persistent, $attempt);
@@ -192,34 +189,18 @@ class SEOProStack_WPDB extends wpdb {
         list($host, $port, $socket, $explicit) = $this->resolve_host((string) $this->dbhost);
         $is_cli       = in_array(PHP_SAPI, array('cli', 'phpdbg'), true);
         $default_wait = $is_cli ? SEOProStack_Db_Pacer::DEFAULT_CLI_MAX_WAIT : SEOProStack_Db_Pacer::DEFAULT_WEB_MAX_WAIT;
+        $persistent   = !$is_cli && SEOProStack_Db_Host::ini_bool('mysqli.allow_persistent') && (!defined('SEOPROSTACK_DB_PERSISTENT') || (bool) constant('SEOPROSTACK_DB_PERSISTENT')) && ($this->sps_persistent_enabled || $explicit);
 
         return array(
             'host'       => $host,
             'port'       => $port,
             'socket'     => $socket,
             'flags'      => defined('MYSQL_CLIENT_FLAGS') ? (int) constant('MYSQL_CLIENT_FLAGS') : 0,
-            'persistent' => $this->should_use_persistent($is_cli, $explicit),
-            'window'     => SEOProStack_Db_Stats::float_const('SEOPROSTACK_DB_PACE_WINDOW', SEOProStack_Db_Pacer::DEFAULT_WINDOW, 0.1, 10.0),
-            'max_wait'   => SEOProStack_Db_Stats::float_const('SEOPROSTACK_DB_PACE_MAX_WAIT', $default_wait, 0.5, 30.0),
+            'persistent' => $persistent,
+            'window'     => SEOProStack_Db_Host::float_const('SEOPROSTACK_DB_PACE_WINDOW', SEOProStack_Db_Pacer::DEFAULT_WINDOW, 0.1, 10.0),
+            'max_wait'   => SEOProStack_Db_Host::float_const('SEOPROSTACK_DB_PACE_MAX_WAIT', $default_wait, 0.5, 30.0),
             'attempts'   => $this->sps_max_retries + 1,
         );
-    }
-
-    /**
-     * Whether persistent mysqli links should be attempted for this request.
-     *
-     * @param bool $is_cli   Running in CLI or phpdbg.
-     * @param bool $explicit DB_HOST already started with 'p:'.
-     * @return bool
-     */
-    private function should_use_persistent($is_cli, $explicit) {
-        if ($is_cli || !SEOProStack_Db_Stats::ini_bool('mysqli.allow_persistent')) {
-            return false;
-        }
-        if (defined('SEOPROSTACK_DB_PERSISTENT') && !(bool) constant('SEOPROSTACK_DB_PERSISTENT')) {
-            return false;
-        }
-        return $this->sps_persistent_enabled || $explicit;
     }
 
     /**
@@ -242,8 +223,8 @@ class SEOProStack_WPDB extends wpdb {
      * Execute one mysqli_init + mysqli_real_connect attempt.
      *
      * @param array{host:string,port:int|null,socket:string|null,flags:int,persistent:bool,window:float,max_wait:float,attempts:int} $ctx Context.
-     * @param bool  $try_persistent Whether to prefix 'p:'.
-     * @param int   $attempt        Zero-based attempt index.
+     * @param bool $try_persistent Whether to prefix 'p:'.
+     * @param int  $attempt        Zero-based attempt index.
      * @return int 0 on success, non-zero errno on failure.
      */
     private function attempt_once(array $ctx, $try_persistent, $attempt) {
@@ -253,30 +234,13 @@ class SEOProStack_WPDB extends wpdb {
             return -1;
         }
         $this->dbh = $dbh;
-        $host      = $this->format_host($ctx['host'], $try_persistent);
+        $host      = SEOProStack_Db_Host::format($ctx['host'], $try_persistent);
         $silent    = ($attempt < $ctx['attempts'] - 1) || !defined('WP_DEBUG') || !WP_DEBUG;
         $connect   = function () use ($dbh, $host, $ctx) {
             return mysqli_real_connect($dbh, $host, $this->dbuser, $this->dbpassword, null, $ctx['port'], $ctx['socket'], $ctx['flags']); // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_real_connect -- wpdb::db_connect() subclass.
         };
-        $ok = $silent ? (bool) SEOProStack_Db_Pacer::quiet_call($connect) : (bool) $connect();
-        if ($ok && 0 === $dbh->connect_errno) {
-            return 0;
-        }
-        return self::read_connect_errno($dbh);
-    }
-
-    /**
-     * Format the mysqli host argument with optional 'p:' persistent prefix.
-     *
-     * @param string $host           Parsed host name or IP.
-     * @param bool   $try_persistent Whether to request a persistent link.
-     * @return string
-     */
-    private function format_host($host, $try_persistent) {
-        if (!$try_persistent) {
-            return $host;
-        }
-        return 'p:' . ('' !== $host ? $host : 'localhost');
+        $ok = $silent ? (bool) SEOProStack_Db_Lock_Io::quiet_call($connect) : (bool) $connect();
+        return ($ok && 0 === $dbh->connect_errno) ? 0 : SEOProStack_Db_Host::read_connect_errno($dbh);
     }
 
     /**
@@ -291,7 +255,7 @@ class SEOProStack_WPDB extends wpdb {
         if (!$try_persistent || $cached_before <= 0) {
             return;
         }
-        if (self::cached_plinks() < $cached_before) {
+        if (SEOProStack_Db_Host::cached_plinks() < $cached_before) {
             $this->sps_reused = true;
             return;
         }
@@ -337,7 +301,7 @@ class SEOProStack_WPDB extends wpdb {
         $this->ready = true;
         $this->set_sql_mode();
         $this->select($this->dbname, $dbh);
-        SEOProStack_Db_Pacer::note_event($this->sps_paced_ms, $this->sps_retries, $this->sps_fallback, false, 0);
+        SEOProStack_Db_Stats::note_event($this->sps_paced_ms, $this->sps_retries, $this->sps_fallback, false, 0);
         return true;
     }
 
@@ -351,7 +315,7 @@ class SEOProStack_WPDB extends wpdb {
      * @return bool
      */
     private function finish_failure($allow_bail, $last_errno, $window, $max_wait) {
-        SEOProStack_Db_Pacer::note_event($this->sps_paced_ms, $this->sps_retries, $this->sps_fallback, true, $last_errno);
+        SEOProStack_Db_Stats::note_event($this->sps_paced_ms, $this->sps_retries, $this->sps_fallback, true, $last_errno);
         if (!$allow_bail) {
             return false;
         }
@@ -389,42 +353,6 @@ class SEOProStack_WPDB extends wpdb {
      * @return array{0:string,1:int|null,2:string|null,3:bool}
      */
     private function resolve_host($raw_host) {
-        $explicit  = 0 === strpos($raw_host, 'p:');
-        $clean     = $explicit ? substr($raw_host, 2) : $raw_host;
-        $host_data = $this->parse_db_host($clean);
-        if (!is_array($host_data)) {
-            return array($clean, null, null, $explicit);
-        }
-        $host   = (string) $host_data[0];
-        $port   = null === $host_data[1] ? null : (int) $host_data[1];
-        $socket = null === $host_data[2] ? null : (string) $host_data[2];
-        if ((bool) $host_data[3] && extension_loaded('mysqlnd')) {
-            $host = '[' . $host . ']';
-        }
-        return array($host, $port, $socket, $explicit);
-    }
-
-    /**
-     * Extract non-zero errno after a failed mysqli_real_connect().
-     *
-     * @param mysqli $dbh Handle.
-     * @return int
-     */
-    private static function read_connect_errno($dbh) {
-        $errno = (int) $dbh->connect_errno;
-        if (0 === $errno && function_exists('mysqli_connect_errno')) {
-            $errno = (int) mysqli_connect_errno(); // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_connect_errno -- reads failed connect errno.
-        }
-        return $errno > 0 ? $errno : -1;
-    }
-
-    /** @return int Cached persistent mysqli links in this PHP worker. */
-    private static function cached_plinks() {
-        if (!function_exists('mysqli_get_links_stats')) {
-            return 0;
-        }
-        // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_get_links_stats -- checks worker cached persistent links.
-        $stats = mysqli_get_links_stats();
-        return isset($stats['cached_plinks']) ? (int) $stats['cached_plinks'] : 0;
+        return SEOProStack_Db_Host::resolve($this, $raw_host);
     }
 }

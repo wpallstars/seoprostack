@@ -23,6 +23,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-db-host.php';
 require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-db-pacer.php';
 require_once SEOPROSTACK_DIR . 'includes/class-seoprostack-db-dropin.php';
 
@@ -36,9 +37,6 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
 
     /** Child setting: per-UID new connections per second limit (0 = off). */
     const RATE_KEY = 'db_connections_rate';
-
-    /** Site Health test ID. */
-    const TEST = 'seoprostack-db-connections';
 
     /**
      * Settings schema.
@@ -89,10 +87,21 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
         if (is_multisite() && !is_main_site()) {
             return;
         }
+        require_once __DIR__ . '/class-seoprostack-db-connections-admin.php';
         add_action('seoprostack_settings_changed', array(__CLASS__, 'settings_changed'), 10, 2);
-        add_filter('site_status_tests', array(__CLASS__, 'tests'));
-        self::boot_admin();
-        self::boot_background_and_cli();
+        add_filter('site_status_tests', array('SEOProStack_Db_Connections_Admin', 'tests'));
+        if (is_admin() && !wp_doing_ajax()) {
+            add_action('admin_init', array(__CLASS__, 'maybe_sync'));
+            add_action('seoprostack_setting_panel', array('SEOProStack_Db_Connections_Admin', 'panel'));
+        }
+        $is_cli = defined('WP_CLI') && WP_CLI;
+        if (($is_cli || wp_doing_cron()) && self::needs_runtime_sync()) {
+            self::sync();
+        }
+        if ($is_cli) {
+            require_once __DIR__ . '/class-seoprostack-db-connections-cli.php';
+            WP_CLI::add_command('seoprostack db-connections', array('SEOProStack_Db_Connections_Cli', 'run'));
+        }
     }
 
     /**
@@ -121,8 +130,8 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
         }
         return array(
             'persistent' => isset($filtered['persistent']) ? (bool) $filtered['persistent'] : $config['persistent'],
-            'rate'       => isset($filtered['rate']) && is_numeric($filtered['rate']) ? max(0, (int) $filtered['rate']) : $config['rate'],
-            'retries'    => isset($filtered['retries']) && is_numeric($filtered['retries']) ? max(0, min(10, (int) $filtered['retries'])) : $config['retries'],
+            'rate'       => SEOProStack_Db_Host::int_val($filtered, 'rate', $config['rate'], 0, 5000),
+            'retries'    => SEOProStack_Db_Host::int_val($filtered, 'retries', $config['retries'], 0, 10),
         );
     }
 
@@ -176,66 +185,6 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
     }
 
     /**
-     * Render status summary inside the Server → Database connections Options panel.
-     *
-     * @param string $key Setting key.
-     */
-    public static function panel($key) {
-        if (self::KEY !== $key || !SEOProStack_Settings::can_change()) {
-            return;
-        }
-        $disk  = SEOProStack_Db_Dropin::inspect(self::config());
-        $stats = SEOProStack_Db_Pacer::read_stats();
-        $info  = self::runtime_info();
-
-        echo '<div class="sps-panel-note">';
-        echo '<p>' . esc_html(self::status_summary($disk, $info)) . '</p>';
-        if ($stats['paced'] > 0 || $stats['retried'] > 0 || $stats['failed'] > 0) {
-            /* translators: 1: paced connection count, 2: max wait ms, 3: retried count, 4: failed count */
-            echo '<p>' . esc_html(sprintf(__('Account totals since reset: %1$d paced (max wait %2$d ms), %3$d retried, %4$d failed.', 'seoprostack'), $stats['paced'], $stats['max_pace_ms'], $stats['retried'], $stats['failed'])) . '</p>';
-        }
-        echo '<p>' . esc_html__('WP-CLI: wp seoprostack db-connections status, sync, remove or reset-stats.', 'seoprostack') . '</p>';
-        echo '</div>';
-    }
-
-    /**
-     * Register the Site Health test.
-     *
-     * @param array $tests Existing tests.
-     * @return array
-     */
-    public static function tests($tests) {
-        if (!self::enabled()) {
-            return $tests;
-        }
-        $tests['direct'][self::TEST] = array(
-            'label' => __('Database connections drop-in', 'seoprostack'),
-            'test'  => array(__CLASS__, 'site_health_test'),
-        );
-        return $tests;
-    }
-
-    /**
-     * Run the Site Health check for the managed wp-content/db.php drop-in.
-     *
-     * @return array
-     */
-    public static function site_health_test() {
-        $disk = SEOProStack_Db_Dropin::inspect(self::config());
-        $info = self::runtime_info();
-        $meta = self::health_meta($disk['state']);
-
-        return array(
-            'label'       => $meta['label'],
-            'status'      => $meta['status'],
-            'badge'       => array('label' => __('Performance', 'seoprostack'), 'color' => $meta['color']),
-            'description' => '<p>' . esc_html(self::status_summary($disk, $info)) . '</p>',
-            'actions'     => '',
-            'test'        => self::TEST,
-        );
-    }
-
-    /**
      * Runtime info from the active $wpdb instance, if ours.
      *
      * @return array{active:bool,persistent_ini:bool,persistent_used:bool,reused:bool,rate_limit:int}
@@ -252,35 +201,13 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
                 'rate_limit'      => $info['rate_limit'],
             );
         }
-        $ini_val = ini_get('mysqli.allow_persistent');
-        $ini_on  = false !== $ini_val && in_array(strtolower(trim((string) $ini_val)), array('1', 'on', 'true', 'yes'), true);
         return array(
             'active'          => false,
-            'persistent_ini'  => $ini_on,
+            'persistent_ini'  => SEOProStack_Db_Host::ini_bool('mysqli.allow_persistent'),
             'persistent_used' => false,
             'reused'          => false,
             'rate_limit'      => (int) SEOProStack_Settings::get(self::RATE_KEY),
         );
-    }
-
-    /** Register admin-only hooks. */
-    private static function boot_admin() {
-        if (is_admin() && !wp_doing_ajax()) {
-            add_action('admin_init', array(__CLASS__, 'maybe_sync'));
-            add_action('seoprostack_setting_panel', array(__CLASS__, 'panel'));
-        }
-    }
-
-    /** Sync on WP-CLI/cron when needed and register the WP-CLI command. */
-    private static function boot_background_and_cli() {
-        $is_cli = defined('WP_CLI') && WP_CLI;
-        if (($is_cli || wp_doing_cron()) && self::needs_runtime_sync()) {
-            self::sync();
-        }
-        if ($is_cli) {
-            require_once __DIR__ . '/class-seoprostack-db-connections-cli.php';
-            WP_CLI::add_command('seoprostack db-connections', array('SEOProStack_Db_Connections_Cli', 'run'));
-        }
     }
 
     /**
@@ -295,72 +222,5 @@ class SEOProStack_Db_Connections extends SEOProStack_Feature {
             return $running_ours;
         }
         return !$running_ours || SEOProStack_Db_Dropin::VERSION !== (int) $wpdb->sps_dropin_version;
-    }
-
-    /**
-     * Site Health status metadata per drop-in disk state.
-     *
-     * @param string $state State from inspect().
-     * @return array{label:string,status:string,color:string}
-     */
-    private static function health_meta($state) {
-        $map = array(
-            'broken_symlink' => array('label' => __('Database connections drop-in could not be installed', 'seoprostack'), 'status' => 'recommended', 'color' => 'orange'),
-            'unwritable'     => array('label' => __('Database connections drop-in could not be installed', 'seoprostack'), 'status' => 'recommended', 'color' => 'orange'),
-            'foreign'        => array('label' => __('Another database drop-in (wp-content/db.php) is active', 'seoprostack'), 'status' => 'good', 'color' => 'blue'),
-            'symlink'        => array('label' => __('Another database drop-in (wp-content/db.php) is active', 'seoprostack'), 'status' => 'good', 'color' => 'blue'),
-            'missing'        => array('label' => __('Database connections drop-in needs syncing', 'seoprostack'), 'status' => 'recommended', 'color' => 'orange'),
-            'outdated'       => array('label' => __('Database connections drop-in needs syncing', 'seoprostack'), 'status' => 'recommended', 'color' => 'orange'),
-        );
-        if (isset($map[$state])) {
-            return $map[$state];
-        }
-        return array('label' => __('Database connection pacing and retry are active', 'seoprostack'), 'status' => 'good', 'color' => 'blue');
-    }
-
-    /**
-     * Human-readable one-line status for the panel and Site Health.
-     *
-     * @param array $disk Drop-in inspection result.
-     * @param array $info Runtime info.
-     * @return string
-     */
-    private static function status_summary(array $disk, array $info) {
-        if ('broken_symlink' === $disk['state']) {
-            /* translators: %s: broken symlink target path */
-            return sprintf(__('A broken symlink at wp-content/db.php (pointing to %s) blocks installation. Remove the stale symlink to activate Database connections.', 'seoprostack'), $disk['target']);
-        }
-        $fixed = array(
-            'foreign'    => __('Another plugin or host already provides wp-content/db.php; SEO Pro Stack leaves it untouched.', 'seoprostack'),
-            'symlink'    => __('Another plugin or host already provides wp-content/db.php; SEO Pro Stack leaves it untouched.', 'seoprostack'),
-            'unwritable' => __('wp-content is not writable, so wp-content/db.php could not be installed.', 'seoprostack'),
-        );
-        if (isset($fixed[$disk['state']])) {
-            return $fixed[$disk['state']];
-        }
-        if (!self::enabled()) {
-            return __('Switched off; wp-content/db.php is not installed.', 'seoprostack');
-        }
-        if ('active' === $disk['state'] && $info['active']) {
-            /* translators: 1: connection mode, 2: rate limit per second */
-            return sprintf(__('Active via wp-content/db.php (%1$s; account pace limit %2$d new connections/s).', 'seoprostack'), self::connection_mode_label($info), (int) $info['rate_limit']);
-        }
-        if ('active' === $disk['state']) {
-            return __('wp-content/db.php is installed and will take effect on the next request.', 'seoprostack');
-        }
-        return __('wp-content/db.php will be synced on the next admin save, cron run or WP-CLI sync.', 'seoprostack');
-    }
-
-    /**
-     * Label describing the active connection mode for the current request.
-     *
-     * @param array $info Runtime info.
-     * @return string
-     */
-    private static function connection_mode_label(array $info) {
-        if (!$info['persistent_used']) {
-            return __('non-persistent connection', 'seoprostack');
-        }
-        return $info['reused'] ? __('persistent connection reused', 'seoprostack') : __('persistent connection opened', 'seoprostack');
     }
 }
