@@ -98,12 +98,17 @@ final class SEOProStack_Link_Index {
         }
         // Resolve the actual exported class after autoloading, rather than
         // pretending an optional third-party class is a bundled dependency.
-        $classes = get_declared_classes();
-        $index = array_search($class, $classes, true);
-        if (false === $index) {
+        $declared = null;
+        foreach (get_declared_classes() as $candidate) {
+            if (0 === strcmp($candidate, $class)) {
+                $declared = $candidate;
+                break;
+            }
+        }
+        if (null === $declared) {
             return null;
         }
-        $reflection = new ReflectionClass($classes[$index]);
+        $reflection = new ReflectionClass($declared);
         $constructor = $reflection->getConstructor();
         if (!$reflection->isInstantiable() || ($constructor && $constructor->getNumberOfRequiredParameters()) || !$reflection->hasMethod('get_posts_data') || !$reflection->getMethod('get_posts_data')->isPublic()) {
             return null;
@@ -254,6 +259,54 @@ final class SEOProStack_Link_Index {
         self::scan($post_id);
     }
 
+    /** @return bool */
+    private static function needs_native_health() {
+        return (bool) SEOProStack_Settings::get('linking_health') && 'native' === self::health_provider();
+    }
+
+    /**
+     * Record one native index row for an extracted destination.
+     *
+     * @param int    $post_id Source post ID.
+     * @param string $hash    Destination hash.
+     * @param array  $link    Extracted destination data.
+     */
+    private static function insert_native_link($post_id, $hash, array $link) {
+        global $wpdb;
+        $internal = self::internal($link['url']);
+        $target = $internal ? ($link['target'] ? $link['target'] : url_to_postid($link['url'])) : 0;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- this index is the cache, and is absent when Rank Math supplies counts.
+        $wpdb->insert($wpdb->prefix . 'seoprostack_links', array('post_id' => $post_id, 'url_hash' => $hash, 'target_id' => $target, 'kind' => $internal ? 'internal' : 'external', 'occurrences' => $link['occurrences']), array('%d', '%s', '%d', '%s', '%d'));
+    }
+
+    /**
+     * Persist extracted destinations to the enabled fallback tables and click map.
+     *
+     * @param int   $post_id Source post ID.
+     * @param array $links   Extracted links keyed by hash.
+     * @param bool  $native  Whether to write native link counts.
+     * @param bool  $health  Whether to queue native health checks.
+     * @param bool  $track   Whether to record the click-tracking map.
+     * @return array
+     */
+    private static function store_links($post_id, array $links, $native, $health, $track) {
+        global $wpdb;
+        $map = array();
+        foreach ($links as $hash => $link) {
+            if ($native) {
+                self::insert_native_link($post_id, $hash, $link);
+            }
+            if ($health && $link['checkable']) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a shared health cache, never a remote request during a save.
+                $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->prefix}seoprostack_link_health (url_hash,url) VALUES (%s,%s)", $hash, $link['url']));
+            }
+            if ($track) {
+                $map[$hash] = array('url' => $link['url'], 'target' => $link['target']);
+            }
+        }
+        return $map;
+    }
+
     /** @param int $post_id Source. */
     public static function scan($post_id) {
         global $wpdb;
@@ -269,29 +322,14 @@ final class SEOProStack_Link_Index {
             return;
         }
         $native = 'native' === self::provider();
-        $health = SEOProStack_Settings::get('linking_health') && 'native' === self::health_provider();
+        $health = self::needs_native_health();
         $track = (bool) SEOProStack_Settings::get('linking_clicks');
         if (!$native && !$health && !$track) {
             delete_post_meta($post_id, self::MAP);
             return;
         }
         $result = self::extract($post);
-        $map = array();
-        foreach ($result['links'] as $hash => $link) {
-            $internal = self::internal($link['url']);
-            if ($native) {
-                $target = $internal ? ($link['target'] ? $link['target'] : url_to_postid($link['url'])) : 0;
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- this index is the cache, and is absent when Rank Math supplies counts.
-                $wpdb->insert($wpdb->prefix . 'seoprostack_links', array('post_id' => $post_id, 'url_hash' => $hash, 'target_id' => $target, 'kind' => $internal ? 'internal' : 'external', 'occurrences' => $link['occurrences']), array('%d', '%s', '%d', '%s', '%d'));
-            }
-            if ($health && $link['checkable']) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a shared health cache, never a remote request during a save.
-                $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->prefix}seoprostack_link_health (url_hash,url) VALUES (%s,%s)", $hash, $link['url']));
-            }
-            if ($track) {
-                $map[$hash] = array('url' => $link['url'], 'target' => $link['target']);
-            }
-        }
+        $map = self::store_links($post_id, $result['links'], $native, $health, $track);
         if ($map) {
             update_post_meta($post_id, self::MAP, $map);
         } else {
@@ -303,6 +341,52 @@ final class SEOProStack_Link_Index {
         }
     }
 
+    /**
+     * Load the current batch state, resetting it when the active provider changed.
+     *
+     * @return array
+     */
+    private static function batch_state() {
+        $state = get_option(self::STATE, array());
+        if (!is_array($state) || !isset($state['provider']) || $state['provider'] !== self::provider()) {
+            self::start();
+            $state = get_option(self::STATE, array());
+        }
+        return is_array($state) ? $state : array();
+    }
+
+    /**
+     * Scan up to 20 posts within the shared time budget and persist progress.
+     *
+     * @param array $state Batch cursor state.
+     * @param float $start Microtime when the batch started.
+     * @return array|null Updated state, or null when no public post types exist.
+     */
+    private static function scan_batch(array $state, $start) {
+        global $wpdb;
+        $types = self::types();
+        if (!$types) {
+            return null;
+        }
+        $placeholders = implode(',', array_fill(0, count($types), '%s'));
+        $args = array_merge(array((int) $state['cursor']), $types);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- interpolation contains only generated %s placeholders; every type is prepared.
+        $ids = $wpdb->get_col($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE ID > %d AND post_status = 'publish' AND post_password = '' AND post_type IN ($placeholders) ORDER BY ID LIMIT 20", $args));
+        foreach ($ids as $id) {
+            if (!SEOProStack_Feature::more_time($start, 12)) {
+                break;
+            }
+            self::scan((int) $id);
+            $state['cursor'] = (int) $id;
+        }
+        if (!$ids) {
+            $state['done'] = true;
+            $state['finished'] = time();
+        }
+        update_option(self::STATE, $state, false);
+        return $state;
+    }
+
     /** Resume at most 20 posts and two health checks under a shared time budget. */
     public static function batch() {
         if (!SEOProStack_Linking::switched_on()) {
@@ -310,39 +394,19 @@ final class SEOProStack_Link_Index {
         }
         self::install();
         $start = microtime(true);
-        $state = get_option(self::STATE, array());
-        if (!is_array($state) || !isset($state['provider']) || $state['provider'] !== self::provider()) {
-            self::start();
-            $state = get_option(self::STATE, array());
-        }
+        $state = self::batch_state();
         if (empty($state['done'])) {
-            global $wpdb;
-            $types = self::types();
-            if (!$types) {
+            $state = self::scan_batch($state, $start);
+            if (null === $state) {
                 return;
             }
-            $placeholders = implode(',', array_fill(0, count($types), '%s'));
-            $args = array_merge(array((int) $state['cursor']), $types);
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- interpolation contains only generated %s placeholders; every type is prepared.
-            $ids = $wpdb->get_col($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE ID > %d AND post_status = 'publish' AND post_password = '' AND post_type IN ($placeholders) ORDER BY ID LIMIT 20", $args));
-            foreach ($ids as $id) {
-                if (!SEOProStack_Feature::more_time($start, 12)) {
-                    break;
-                }
-                self::scan((int) $id);
-                $state['cursor'] = (int) $id;
-            }
-            if (!$ids) {
-                $state['done'] = true;
-                $state['finished'] = time();
-            }
-            update_option(self::STATE, $state, false);
         }
-        if (SEOProStack_Settings::get('linking_health') && 'native' === self::health_provider() && SEOProStack_Feature::more_time($start, 12)) {
+        $health = self::needs_native_health();
+        if ($health && SEOProStack_Feature::more_time($start, 12)) {
             self::health_batch();
         }
         SEOProStack_Link_Clicks::prune();
-        if (empty($state['done']) || (SEOProStack_Settings::get('linking_health') && 'native' === self::health_provider())) {
+        if (empty($state['done']) || $health) {
             self::schedule(empty($state['done']) ? 60 : HOUR_IN_SECONDS);
         }
     }
