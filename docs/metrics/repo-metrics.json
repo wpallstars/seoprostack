@@ -1,7 +1,7 @@
 {
   "schema": "aidevops.repo-metrics.v1",
   "schema_version": 1,
-  "generated_at": "2026-12-23T02:54:16Z",
+  "generated_at": "2026-12-25T21:25:08Z",
   "tool": {
     "name": "aidevops repo-metrics",
     "version": "1.0.0"
@@ -11,21 +11,21 @@
     "slug": "wpallstars/seoprostack"
   },
   "summary": {
-    "source_files": 1055,
-    "code": 171609,
-    "comments": 58646,
-    "blanks": 15139,
+    "source_files": 1066,
+    "code": 172848,
+    "comments": 59529,
+    "blanks": 15330,
     "languages": 10,
     "dependencies": 14
   },
   "languages": [
     {
       "name": "PHP",
-      "files": 357,
-      "code": 93771,
-      "comments": 52429,
-      "blanks": 9018,
-      "percentage": 54.64,
+      "files": 368,
+      "code": 94996,
+      "comments": 53312,
+      "blanks": 9204,
+      "percentage": 54.96,
       "color": "#4F5D95"
     },
     {
@@ -34,7 +34,7 @@
       "code": 33419,
       "comments": 0,
       "blanks": 0,
-      "percentage": 19.47,
+      "percentage": 19.33,
       "color": "#292929"
     },
     {
@@ -43,7 +43,7 @@
       "code": 13605,
       "comments": 2228,
       "blanks": 928,
-      "percentage": 7.93,
+      "percentage": 7.87,
       "color": "#f1e05a"
     },
     {
@@ -52,7 +52,7 @@
       "code": 10949,
       "comments": 1508,
       "blanks": 2637,
-      "percentage": 6.38,
+      "percentage": 6.33,
       "color": "#563d7c"
     },
     {
@@ -61,16 +61,16 @@
       "code": 9114,
       "comments": 2215,
       "blanks": 694,
-      "percentage": 5.31,
+      "percentage": 5.27,
       "color": "#89e051"
     },
     {
       "name": "Markdown",
       "files": 24,
-      "code": 7082,
+      "code": 7096,
       "comments": 0,
-      "blanks": 1740,
-      "percentage": 4.13,
+      "blanks": 1745,
+      "percentage": 4.11,
       "color": "#083fa1"
     },
     {
@@ -79,7 +79,7 @@
       "code": 2796,
       "comments": 73,
       "blanks": 15,
-      "percentage": 1.63,
+      "percentage": 1.62,
       "color": "#6e7781"
     },
     {
