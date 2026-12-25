@@ -98,12 +98,17 @@ final class SEOProStack_Link_Index {
         }
         // Resolve the actual exported class after autoloading, rather than
         // pretending an optional third-party class is a bundled dependency.
-        $classes = get_declared_classes();
-        $index = array_search($class, $classes, true);
-        if (false === $index) {
+        $declared = null;
+        foreach (get_declared_classes() as $candidate) {
+            if (0 === strcmp($candidate, $class)) {
+                $declared = $candidate;
+                break;
+            }
+        }
+        if (null === $declared) {
             return null;
         }
-        $reflection = new ReflectionClass($classes[$index]);
+        $reflection = new ReflectionClass($declared);
         $constructor = $reflection->getConstructor();
         if (!$reflection->isInstantiable() || ($constructor && $constructor->getNumberOfRequiredParameters()) || !$reflection->hasMethod('get_posts_data') || !$reflection->getMethod('get_posts_data')->isPublic()) {
             return null;
