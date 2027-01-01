@@ -455,10 +455,29 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
             return $new_file;
         }
         clearstatcache();
-        if (!is_file($old_file) && is_file($new_file) && wp_is_writable(dirname($old_file)) && rename($new_file, $old_file)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- same folder.
-            return $old_file;
+        $target_dir   = realpath(dirname($old_file));
+        $resolved_new = realpath($new_file);
+        if (!is_string($target_dir) || !is_string($resolved_new)) {
+            return $new_file;
         }
-        return $new_file;
+        return self::rename_in_folder($target_dir, basename($old_file), $resolved_new) ? $old_file : $new_file;
+    }
+
+    /**
+     * Rename a resolved file to a target name in the same writable folder when
+     * the target does not already exist.
+     *
+     * @param string $target_dir   Resolved target directory path.
+     * @param string $target_name  Target file basename.
+     * @param string $resolved_new Resolved source file path.
+     * @return bool
+     */
+    private static function rename_in_folder($target_dir, $target_name, $resolved_new) {
+        $resolved_old = $target_dir . DIRECTORY_SEPARATOR . $target_name;
+        return !is_file($resolved_old)
+            && is_file($resolved_new)
+            && wp_is_writable($target_dir)
+            && rename($resolved_new, $resolved_old); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- same folder.
     }
 
     /**
