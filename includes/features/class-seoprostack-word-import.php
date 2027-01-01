@@ -159,12 +159,14 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
         if (!class_exists('ZipArchive')) {
             return new WP_Error('seoprostack_word_zip', __('This server cannot open Word documents: ask your host to turn on PHP’s zip extension.', 'seoprostack'), array('status' => 501));
         }
-        $files = $request->get_file_params();
-        $file  = isset($files['file']) && is_array($files['file']) ? $files['file'] : null;
-        if (!$file || !empty($file['error']) || empty($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+        $files    = $request->get_file_params();
+        $file     = isset($files['file']) && is_array($files['file']) ? $files['file'] : null;
+        $tmp_name = $file && isset($file['tmp_name']) && is_string($file['tmp_name']) ? $file['tmp_name'] : '';
+        $name     = $file && isset($file['name']) && is_string($file['name']) ? $file['name'] : '';
+        if (!$file || !empty($file['error']) || '' === $tmp_name || !is_uploaded_file($tmp_name)) {
             return new WP_Error('seoprostack_word_upload', __('The document did not arrive. Try again, or check the largest upload your site allows.', 'seoprostack'), array('status' => 400));
         }
-        if (!preg_match('/\.docx$/i', (string) $file['name'])) {
+        if (!preg_match('/\.docx$/i', $name)) {
             return new WP_Error('seoprostack_word_type', __('Only Word documents (.docx) can be converted. Save older .doc files as .docx first.', 'seoprostack'), array('status' => 415));
         }
         if ((int) $file['size'] > self::MAX_BYTES) {
@@ -172,7 +174,7 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
         }
 
         $converter = new self();
-        $result    = $converter->convert($file['tmp_name'], (int) $request['post'], (string) $file['name']);
+        $result    = $converter->convert($tmp_name, (int) $request['post'], $name);
         if (is_wp_error($result)) {
             $result->add_data(array('status' => 422));
         }

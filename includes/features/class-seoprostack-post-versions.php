@@ -580,7 +580,7 @@ class SEOProStack_Post_Versions extends SEOProStack_Feature {
         $template = get_post_meta($post_id, '_wp_page_template', true);
         if ($template) {
             update_post_meta($original->ID, '_wp_page_template', $template);
-        } else {
+        } elseif ($original->ID > 0) {
             delete_post_meta($original->ID, '_wp_page_template');
         }
         if (post_type_supports($post->post_type, 'post-formats')) {

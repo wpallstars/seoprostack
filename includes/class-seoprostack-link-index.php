@@ -310,7 +310,8 @@ final class SEOProStack_Link_Index {
     /** @param int $post_id Source. */
     public static function scan($post_id) {
         global $wpdb;
-        if (self::SCHEMA !== get_option(self::VERSION)) {
+        $post_id = (int) $post_id;
+        if ($post_id < 1 || self::SCHEMA !== get_option(self::VERSION)) {
             return;
         }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our derived fallback index must match the saved post.

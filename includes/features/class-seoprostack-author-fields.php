@@ -187,6 +187,9 @@ class SEOProStack_Author_Fields extends SEOProStack_Feature {
      * @param string $raw     Posted value, unslashed.
      */
     private static function store($user_id, $key, $raw) {
+        if ($user_id < 1) {
+            return;
+        }
         $value = 'occupation' === $key ? sanitize_text_field($raw) : esc_url_raw(trim($raw));
         if ('' === $value) {
             delete_user_meta($user_id, $key);

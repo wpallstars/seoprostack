@@ -144,8 +144,8 @@ class SEOProStack_Tutor_Light extends SEOProStack_Feature {
         foreach ($wp_filter['kadence_dynamic_css']->callbacks as $priority => $callbacks) {
             foreach ($callbacks as $callback) {
                 $function = $callback['function'];
-                if (is_array($function) && is_object($function[0]) && is_a($function[0], self::KADENCE_PART)) {
-                    remove_filter('kadence_dynamic_css', $function, $priority);
+                if (is_array($function) && isset($function[0], $function[1]) && is_object($function[0]) && is_string($function[1]) && is_a($function[0], self::KADENCE_PART)) {
+                    remove_filter('kadence_dynamic_css', array($function[0], $function[1]), $priority);
                 }
             }
         }

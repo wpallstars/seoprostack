@@ -324,7 +324,9 @@ class SEOProStack_Menu_Visibility extends SEOProStack_Feature {
         // "Everyone" needs no record, unless Nav Menu Roles has one we must outrank.
         $theirs = get_post_meta($item_id, '_nav_menu_role', true);
         if ('everyone' === $show && empty($theirs)) {
-            delete_post_meta($item_id, self::META);
+            if ($item_id > 0) {
+                delete_post_meta($item_id, self::META);
+            }
             return;
         }
         update_post_meta($item_id, self::META, array('show' => $show, 'roles' => $roles));

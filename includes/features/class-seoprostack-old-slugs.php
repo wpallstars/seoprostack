@@ -261,7 +261,7 @@ class SEOProStack_Old_Slugs extends SEOProStack_Feature {
         unset($used[$slug]);
         if ($used) {
             update_post_meta($post_id, self::USED, $used);
-        } else {
+        } elseif ($post_id > 0) {
             delete_post_meta($post_id, self::USED);
         }
     }

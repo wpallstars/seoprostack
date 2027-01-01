@@ -955,7 +955,9 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
         }
         $note = isset($data['note']) ? sanitize_textarea_field((string) $data['note']) : '';
         if ('' === $note) {
-            delete_post_meta($post_id, self::META . 'note');
+            if ($post_id > 0) {
+                delete_post_meta($post_id, self::META . 'note');
+            }
         } else {
             update_post_meta($post_id, self::META . 'note', $note);
         }

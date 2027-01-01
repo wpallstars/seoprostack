@@ -54,7 +54,7 @@ parameters:
 		# Action callbacks that also have a use of their return value elsewhere
 		# (build_map) or are core's stand-ins (__return_null); actions ignore it.
 		-
-			identifier: return.void
+			identifier: phpstanWP.hookCallback.actionReturnValue
 			paths:
 				- includes/features/class-seoprostack-plugin-loading.php
 				- includes/features/class-seoprostack-short-links.php

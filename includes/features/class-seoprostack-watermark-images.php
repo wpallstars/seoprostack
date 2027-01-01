@@ -1158,7 +1158,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
                 if (self::queue('add', array((int) $attachment_id))) {
                     return $metadata;
                 }
-                delete_post_meta((int) $attachment_id, self::QUEUED_META);
+                if ((int) $attachment_id > 0) {
+                    delete_post_meta((int) $attachment_id, self::QUEUED_META);
+                }
                 return self::after_generate_locked($metadata, $attachment_id, $context, true);
             }
             // A new upload cannot be claimed by another batch, so mark it in
@@ -1636,7 +1638,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             if (is_wp_error($deleted)) {
                 return $deleted;
             }
-            delete_post_meta($attachment_id, self::META);
+            if ($attachment_id > 0) {
+                delete_post_meta($attachment_id, self::META);
+            }
             return 'removed';
         }
         // record_current() reads the marked file, which Media in cloud
@@ -1720,7 +1724,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             do_action('seoprostack_media_files_changed', $attachment_id);
             return $deleted;
         }
-        delete_post_meta($attachment_id, self::META);
+        if ($attachment_id > 0) {
+            delete_post_meta($attachment_id, self::META);
+        }
         delete_transient('dirsize_cache');
         do_action('seoprostack_media_files_changed', $attachment_id);
         return 'removed';
@@ -1743,7 +1749,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
                 update_post_meta((int) $attachment_id, self::META, $record);
                 return;
             }
-            delete_post_meta((int) $attachment_id, self::META);
+            if ((int) $attachment_id > 0) {
+                delete_post_meta((int) $attachment_id, self::META);
+            }
         }
     }
 
@@ -2161,7 +2169,7 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      */
     public static function save_skip_field($post, $attachment) {
         $id = isset($post['ID']) ? (int) $post['ID'] : 0;
-        if (!$id || empty($attachment['seoprostack_watermark_skip_shown']) || !current_user_can('edit_post', $id)) {
+        if ($id < 1 || empty($attachment['seoprostack_watermark_skip_shown']) || !current_user_can('edit_post', $id)) {
             return $post;
         }
         if (!empty($attachment['seoprostack_watermark_skip'])) {
@@ -2356,7 +2364,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             if ($open && 'remove' !== $job['op']) {
                 return true;
             }
-            delete_post_meta($id, self::QUEUED_META);
+            if ($id > 0) {
+                delete_post_meta($id, self::QUEUED_META);
+            }
         }
         if (!$open || 'add' !== $job['op']) {
             return false;
@@ -2414,7 +2424,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      */
     private static function unclaim($id, $value) {
         $id = (int) $id;
-        delete_post_meta($id, self::CLAIM_META, $value);
+        if ($id > 0) {
+            delete_post_meta($id, self::CLAIM_META, $value);
+        }
         if (isset(self::$claims[$id]) && self::$claims[$id] === $value) {
             unset(self::$claims[$id]);
         }
@@ -2448,7 +2460,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             $value = (string) $value;
             if ((int) strtok($value, ' ') < time()) {
                 // Left by a PHP that stopped mid-mark.
-                delete_post_meta($id, self::CLAIM_META, $value);
+                if ($id > 0) {
+                    delete_post_meta($id, self::CLAIM_META, $value);
+                }
             } elseif ($value !== $except) {
                 $live[] = $value;
             }
@@ -2868,7 +2882,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             return $job;
         });
         // Marked, left alone or failed (and listed to retry): storage may go on.
-        delete_post_meta($claim['id'], self::QUEUED_META);
+        if ($claim['id'] > 0) {
+            delete_post_meta($claim['id'], self::QUEUED_META);
+        }
         if ('' !== $claim['token']) {
             self::unclaim($claim['id'], $claim['token']);
         }

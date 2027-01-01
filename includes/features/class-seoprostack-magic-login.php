@@ -485,7 +485,9 @@ class SEOProStack_Magic_Login extends SEOProStack_Feature {
         }
 
         $pending = get_user_meta($user->ID, self::META, true);
-        delete_user_meta($user->ID, self::META); // Single use.
+        if ($user->ID > 0) {
+            delete_user_meta($user->ID, self::META); // Single use.
+        }
 
         $remember = (bool) SEOProStack_Settings::get('magic_login_remember');
         wp_set_current_user($user->ID);
@@ -538,7 +540,7 @@ class SEOProStack_Magic_Login extends SEOProStack_Feature {
     private static function verify($user, $token) {
         $invalid = new WP_Error('seoprostack_invalid', __('This login link is invalid or has already been used.', 'seoprostack'));
 
-        if (!$user instanceof WP_User || '' === $token || !self::user_allowed($user)) {
+        if (!$user instanceof WP_User || $user->ID < 1 || '' === $token || !self::user_allowed($user)) {
             return $invalid;
         }
 

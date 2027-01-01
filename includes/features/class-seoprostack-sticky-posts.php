@@ -1263,8 +1263,8 @@ class SEOProStack_Sticky_Posts extends SEOProStack_Feature {
             'ignore_sticky_posts' => true,
             'seoprostack_sticky'  => false,
         )));
-        $query->found_posts   = (int) $loop['count'] + (int) $rest->found_posts;
-        $query->max_num_pages = (int) ceil($query->found_posts / max(1, (int) $loop['limit'][1]));
+        $query->found_posts   = max(0, (int) $loop['count'] + (int) $rest->found_posts);
+        $query->max_num_pages = max(0, (int) ceil($query->found_posts / max(1, (int) $loop['limit'][1])));
     }
 
     /**

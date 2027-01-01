@@ -83,7 +83,7 @@ class SEOProStack_Post_Scheduler extends SEOProStack_Feature {
      */
     public static function day_options() {
         global $wp_locale;
-        $start   = (int) get_option('start_of_week', 1);
+        $start   = max(0, (int) get_option('start_of_week', 1)) % 7;
         $options = array();
         for ($i = 0; $i < 7; $i++) {
             $w                         = ($start + $i) % 7; // 0 = Sunday.

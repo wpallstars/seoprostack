@@ -437,7 +437,7 @@ class SEOProStack_Rank_Math_Defaults extends SEOProStack_Feature {
         }
         foreach ($ids as $id) {
             $id = absint($id);
-            if (get_post_type($id) === $screen->post_type && current_user_can('edit_post', $id)) {
+            if ($id > 0 && get_post_type($id) === $screen->post_type && current_user_can('edit_post', $id)) {
                 delete_post_meta($id, 'rank_math_pillar_content', 'on');
             }
         }

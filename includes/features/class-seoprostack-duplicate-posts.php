@@ -487,6 +487,9 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
      * @param bool $replace Replace the target's values for each copied key.
      */
     public static function copy_meta($from, $to, $replace = false) {
+        if ($to < 1) {
+            return;
+        }
         $skip = self::skipped_meta();
         foreach ((array) get_post_meta($from) as $key => $values) {
             if (in_array($key, $skip, true)) {
@@ -496,7 +499,7 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
                 delete_post_meta($to, $key);
             }
             foreach ((array) $values as $value) {
-                add_post_meta($to, $key, wp_slash(maybe_unserialize($value)));
+                add_post_meta($to, $key, wp_slash(is_string($value) ? maybe_unserialize($value) : $value));
             }
         }
     }

@@ -387,7 +387,9 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
             SEOProStack_Media_Storage::forget_removed($attachment_id);
         }
         wp_delete_attachment_files($attachment_id, $old_meta, is_array($old_backup) ? $old_backup : array(), $old_file);
-        delete_post_meta($attachment_id, '_wp_attachment_backup_sizes');
+        if ($attachment_id > 0) {
+            delete_post_meta($attachment_id, '_wp_attachment_backup_sizes');
+        }
         // (Resize large uploads may have saved a BMP as JPEG: keep that name.)
         if ('keep' === $name && $new_file !== $old_file && self::same_type($old_file, $new_file)) {
             clearstatcache();
@@ -407,7 +409,9 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
         clean_post_cache($attachment_id);
 
         // Sizes: remove the old list first so WordPress makes every size.
-        delete_post_meta($attachment_id, '_wp_attachment_metadata');
+        if ($attachment_id > 0) {
+            delete_post_meta($attachment_id, '_wp_attachment_metadata');
+        }
         $new_meta = wp_generate_attachment_metadata($attachment_id, $new_file);
         if (is_array($new_meta)) {
             wp_update_attachment_metadata($attachment_id, $new_meta);

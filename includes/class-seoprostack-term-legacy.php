@@ -205,7 +205,7 @@ final class SEOProStack_Term_Legacy {
                 continue;
             }
             $name = sanitize_key($tax['name']);
-            if ('' === $name || taxonomy_exists($name) || in_array($name, $off, true)) {
+            if (!$name || taxonomy_exists($name) || in_array($name, $off, true)) {
                 continue;
             }
             register_taxonomy($name, self::taxonomy_types($tax), self::taxonomy_args($tax, $name));

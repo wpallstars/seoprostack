@@ -1390,7 +1390,9 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
             return;
         }
         if (null === $rule) {
-            delete_post_meta($post_id, self::META);
+            if ($post_id > 0) {
+                delete_post_meta($post_id, self::META);
+            }
             return;
         }
         update_post_meta($post_id, self::META, $rule);
@@ -1448,7 +1450,9 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
             return;
         }
         if (null === $rule || 'everyone' === $rule['show']) {
-            delete_term_meta($term_id, self::META);
+            if ($term_id > 0) {
+                delete_term_meta($term_id, self::META);
+            }
             self::list_term((int) $term_id, false);
             return;
         }

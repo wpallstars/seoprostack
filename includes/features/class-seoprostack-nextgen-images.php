@@ -560,7 +560,9 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             // would stay on the server, never used. Leave it waiting; the
             // next conversion keeps the copies made here (they are up to
             // date) and lists every size.
-            delete_post_meta($attachment_id, self::DONE);
+            if ($attachment_id > 0) {
+                delete_post_meta($attachment_id, self::DONE);
+            }
             if (self::enabled()) {
                 self::schedule(5);
             }
@@ -1067,7 +1069,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
                 }
             }
         }
-        if ('' !== (string) get_post_meta($attachment_id, self::DONE, true)) {
+        if ($attachment_id > 0 && '' !== (string) get_post_meta($attachment_id, self::DONE, true)) {
             delete_post_meta($attachment_id, self::DONE);
         }
         if (self::enabled()) {
@@ -1091,7 +1093,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             return;
         }
         update_post_meta($attachment_id, self::GENERATION, wp_generate_uuid4());
-        if ('' !== (string) get_post_meta($attachment_id, self::DONE, true)) {
+        if ($attachment_id > 0 && '' !== (string) get_post_meta($attachment_id, self::DONE, true)) {
             delete_post_meta($attachment_id, self::DONE);
         }
     }
@@ -2444,7 +2446,9 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
                     $record = self::convert_attachment($id);
                     $state  = is_wp_error($record) ? 'ok' : self::record_state($id, $record);
                 } elseif ('back' === $state && 'queue' === $mode) {
-                    delete_post_meta($id, self::DONE);
+                    if ($id > 0) {
+                        delete_post_meta($id, self::DONE);
+                    }
                     $queued = true;
                 }
                 if ('failed' === $state) {

@@ -813,7 +813,7 @@ class SEOProStack_Avatar_Privacy extends SEOProStack_Feature {
      */
     public static function email_changed($user_id, $old = null) {
         $user = get_userdata((int) $user_id);
-        if (!$user || !$old instanceof WP_User || strtolower(trim($old->user_email)) === strtolower(trim($user->user_email))) {
+        if (!$user || $user->ID < 1 || !$old instanceof WP_User || strtolower(trim($old->user_email)) === strtolower(trim($user->user_email))) {
             return;
         }
         delete_user_meta($user->ID, self::GRAVATAR_META);

@@ -193,7 +193,7 @@ class SEOProStack_Dark_Image_Contrast extends SEOProStack_Feature {
     public static function attachment_save($post, $attachment) {
         // Only forms that showed the field (an unticked box sends nothing).
         $id = isset($post['ID']) ? (int) $post['ID'] : 0;
-        if (!$id || !is_array($attachment) || empty($attachment['seoprostack_keep_colours_shown']) || !self::is_picture($id)) {
+        if ($id < 1 || !is_array($attachment) || empty($attachment['seoprostack_keep_colours_shown']) || !self::is_picture($id)) {
             return $post;
         }
         $keep = !empty($attachment['seoprostack_keep_colours']);
@@ -214,7 +214,7 @@ class SEOProStack_Dark_Image_Contrast extends SEOProStack_Feature {
      * @param int $id Attachment ID.
      */
     public static function attachment_deleted($id) {
-        if (!get_post_meta($id, self::META, true)) {
+        if ($id < 1 || !get_post_meta($id, self::META, true)) {
             return;
         }
         delete_post_meta($id, self::META);
