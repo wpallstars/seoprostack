@@ -3272,23 +3272,80 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if ('stop' === $op) {
             self::stop();
         } elseif ('retry' === $op || 'retry_selection' === $op) {
-            $key = 'seoprostack_watermark_error_' . get_current_user_id();
-            $job = 'retry' === $op ? self::job() : get_transient($key);
-            // Retry only server-recorded failures, never IDs supplied by a request.
-            if (is_array($job) && ('retry_selection' === $op || !empty($job['ended'])) && isset($job['op']) && in_array($job['op'], array('add', 'again', 'remove'), true) && ('remove' === $job['op'] || self::enabled())) {
-                $ids = array_values(array_filter(array_map('absint', $job['counts']['sps_wm_failed_ids'] ?? array()), function ($id) {
-                    return $id && current_user_can('edit_post', $id);
-                }));
-                // An empty selection must never become a whole-library batch.
-                if ($ids && self::start($job['op'], $ids) && 'retry_selection' === $op) {
-                    delete_transient($key);
-                }
-            }
-        } elseif ('remove' === $op || (in_array($op, array('add', 'again'), true) && self::enabled())) {
+            self::retry_job($op);
+        } elseif (self::can_start_job($op)) {
             self::start($op);
         }
         wp_safe_redirect(admin_url('options-general.php?page=seoprostack&tab=media'));
         exit;
+    }
+
+    /**
+     * Whether a batch operation is allowed to start under current settings.
+     *
+     * @param string $op Batch operation name.
+     * @return bool
+     */
+    private static function can_start_job($op) {
+        if ('remove' === $op) {
+            return true;
+        }
+        return in_array($op, array('add', 'again'), true) && self::enabled();
+    }
+
+    /**
+     * Retry server-recorded failed pictures from the last batch or bulk selection.
+     *
+     * @param string $op retry or retry_selection.
+     */
+    private static function retry_job($op) {
+        $key = 'seoprostack_watermark_error_' . get_current_user_id();
+        $job = 'retry' === $op ? self::job() : get_transient($key);
+        if (!is_array($job)) {
+            return;
+        }
+        // Retry only server-recorded failures, never IDs supplied by a request.
+        $job_op = self::retryable_job_op($job, $op);
+        if ('' === $job_op) {
+            return;
+        }
+        $ids = self::editable_failed_ids($job);
+        // An empty selection must never become a whole-library batch.
+        if ($ids && self::start($job_op, $ids) && 'retry_selection' === $op) {
+            delete_transient($key);
+        }
+    }
+
+    /**
+     * Return the validated batch operation for a retryable job record, or empty string.
+     *
+     * @param array  $job Stored job record.
+     * @param string $op  retry or retry_selection.
+     * @return string
+     */
+    private static function retryable_job_op(array $job, $op) {
+        if ('retry_selection' !== $op && empty($job['ended'])) {
+            return '';
+        }
+        if (!isset($job['op']) || !is_string($job['op']) || !self::can_start_job($job['op'])) {
+            return '';
+        }
+        return $job['op'];
+    }
+
+    /**
+     * Attachment IDs from a job's recorded failures that the current user may edit.
+     *
+     * @param array $job Stored job record.
+     * @return int[]
+     */
+    private static function editable_failed_ids(array $job) {
+        $failed = isset($job['counts']['sps_wm_failed_ids']) && is_array($job['counts']['sps_wm_failed_ids'])
+            ? $job['counts']['sps_wm_failed_ids']
+            : array();
+        return array_values(array_filter(array_map('absint', $failed), function ($id) {
+            return $id && current_user_can('edit_post', $id);
+        }));
     }
 
     /**
