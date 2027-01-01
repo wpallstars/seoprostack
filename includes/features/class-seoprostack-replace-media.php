@@ -455,7 +455,7 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
             return $new_file;
         }
         clearstatcache();
-        if (!is_file($old_file) && @rename($new_file, $old_file)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- same folder.
+        if (!is_file($old_file) && is_file($new_file) && wp_is_writable(dirname($old_file)) && rename($new_file, $old_file)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- same folder.
             return $old_file;
         }
         return $new_file;

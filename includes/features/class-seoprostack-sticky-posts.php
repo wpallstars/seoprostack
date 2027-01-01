@@ -931,25 +931,47 @@ class SEOProStack_Sticky_Posts extends SEOProStack_Feature {
      * @return array{0:array,1:int[],2:int[],3:int[]}|null
      */
     private static function kadence_loop_targets($query, $loop_id) {
-        // Only loops of posts: lift() cannot place bare IDs.
-        if (!is_array($query) || (isset($query['fields']) && !in_array($query['fields'], array('', 'all'), true))) {
-            return null;
-        }
-        $only = array_map('intval', (array) SEOProStack_Settings::get('sticky_posts_kadence_loops'));
-        if ($only && !in_array((int) $loop_id, $only, true)) {
+        if (!is_array($query) || !self::kadence_loop_allowed($query, $loop_id)) {
             return null;
         }
         $wanted = isset($query['post_type']) && '' !== $query['post_type'] ? (array) $query['post_type'] : array('post');
         $types  = array_values(array_intersect($wanted, (array) SEOProStack_Settings::get('sticky_posts_types')));
         $ids    = array_map('intval', (array) get_option('sticky_posts', array()));
-        $out    = isset($query['post__not_in']) ? array_map('intval', (array) $query['post__not_in']) : array();
-        $in     = !empty($query['post__in']) ? array_map('intval', (array) $query['post__in']) : array();
+        $out    = self::kadence_query_int_list($query, 'post__not_in');
+        $in     = self::kadence_query_int_list($query, 'post__in');
         // Pins the loop leaves out itself stay out.
         $ids = array_values(array_diff($ids, $out));
         if ($in) {
             $ids = array_values(array_intersect($ids, $in));
         }
         return ($types && $ids) ? array($types, $ids, $in, $out) : null;
+    }
+
+    /**
+     * Whether a Kadence query loop is eligible for sticky post pinning.
+     *
+     * @param array $query   WP_Query arguments.
+     * @param int   $loop_id Query loop ID.
+     * @return bool
+     */
+    private static function kadence_loop_allowed(array $query, $loop_id) {
+        // Only loops of posts: lift() cannot place bare IDs.
+        if (isset($query['fields']) && !in_array($query['fields'], array('', 'all'), true)) {
+            return false;
+        }
+        $only = array_map('intval', (array) SEOProStack_Settings::get('sticky_posts_kadence_loops'));
+        return !$only || in_array((int) $loop_id, $only, true);
+    }
+
+    /**
+     * Extract an integer ID list from WP_Query arguments.
+     *
+     * @param array  $query WP_Query arguments.
+     * @param string $key   Argument key.
+     * @return int[]
+     */
+    private static function kadence_query_int_list(array $query, $key) {
+        return !empty($query[$key]) ? array_map('intval', (array) $query[$key]) : array();
     }
 
     /**

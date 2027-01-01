@@ -300,15 +300,62 @@ final class SEOProStack_Term_Legacy {
      * @return array{0:string,1:array<string,string>}
      */
     private static function taxonomy_labels(array $tax, $name) {
-        $plural   = isset($tax['label']) && '' !== (string) $tax['label'] ? (string) $tax['label'] : $name;
-        $singular = isset($tax['singular_label']) && '' !== (string) $tax['singular_label'] ? (string) $tax['singular_label'] : $plural;
+        $plural   = self::non_empty_string($tax, 'label', $name);
+        $singular = self::non_empty_string($tax, 'singular_label', $plural);
         $labels   = array('name' => $plural, 'singular_name' => $singular);
-        foreach ((array) (isset($tax['labels']) ? $tax['labels'] : array()) as $key => $label) {
+        $raw      = isset($tax['labels']) ? (array) $tax['labels'] : array();
+        foreach ($raw as $key => $label) {
             if (is_string($key) && is_string($label) && '' !== $label) {
                 $labels[$key] = $label;
             }
         }
         return array($plural, $labels);
+    }
+
+    /**
+     * Return a non-empty string value from an array, or a fallback.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Array key.
+     * @param string $fallback Default value.
+     * @return string
+     */
+    private static function non_empty_string(array $data, $key, $fallback) {
+        return isset($data[$key]) && '' !== (string) $data[$key] ? (string) $data[$key] : $fallback;
+    }
+
+    /**
+     * Return a string value from an array, or a fallback when unset.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Array key.
+     * @param string $fallback Default value.
+     * @return string
+     */
+    private static function string_setting(array $data, $key, $fallback) {
+        return isset($data[$key]) ? (string) $data[$key] : $fallback;
+    }
+
+    /**
+     * Return an integer value from an array, or a fallback when unset.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Array key.
+     * @param int    $fallback Default value.
+     * @return int
+     */
+    private static function int_setting(array $data, $key, $fallback) {
+        return isset($data[$key]) ? (int) $data[$key] : $fallback;
+    }
+
+    /**
+     * Normalize a legacy orderby setting to a supported Term List value.
+     *
+     * @param string $order Raw orderby value.
+     * @return string
+     */
+    private static function valid_order($order) {
+        return in_array($order, array('count', 'random'), true) ? $order : 'name';
     }
 
     /**
@@ -429,29 +476,53 @@ final class SEOProStack_Term_Legacy {
      * @return array
      */
     private static function taxopress_list_attributes($type, array $c, array $extra, $title) {
-        $format = isset($c['format']) ? (string) $c['format'] : 'flat';
-        $scale  = self::taxopress_scale_divisor($c);
-        $order  = isset($c['orderby']) ? (string) $c['orderby'] : 'name';
-        $number = isset($c['max']) ? (int) $c['max'] : (isset($c['number']) ? (int) $c['number'] : 0);
+        $format  = self::string_setting($c, 'format', 'flat');
+        $scale   = self::taxopress_scale_divisor($c);
+        $is_post = 'post' === $type;
 
         $attributes = $extra + array(
-            'taxonomy'     => !empty($c['taxonomy']) ? (string) $c['taxonomy'] : 'post_tag',
-            'source'       => 'post' === $type ? 'post' : 'all',
+            'taxonomy'     => self::non_empty_string($c, 'taxonomy', 'post_tag'),
+            'source'       => $is_post ? 'post' : 'all',
             'layout'       => self::taxopress_layout($format, $type),
             'pills'        => in_array($format, array('border', 'box'), true),
-            'orderBy'      => in_array($order, array('count', 'random'), true) ? $order : 'name',
-            'number'       => $number,
-            'minCount'     => isset($c['min_usage']) ? (int) $c['min_usage'] : 0,
+            'orderBy'      => self::valid_order(self::string_setting($c, 'orderby', 'name')),
+            'number'       => self::taxopress_number($c),
+            'minCount'     => self::int_setting($c, 'min_usage', 0),
             'smallest'     => self::scaled_size($c, 'smallest', $scale, 0.875),
             'largest'      => self::scaled_size($c, 'largest', $scale, 1.75),
             'showCount'    => 'table' === $format,
-            'showChildren' => 'parent/child' === $format || 'post' === $type,
+            'showChildren' => 'parent/child' === $format || $is_post,
             'showEmpty'    => false,
             'title'        => $title,
-            'prefix'       => 'post' === $type && isset($c['before']) ? (string) $c['before'] : '',
-            'emptyText'    => 'post' === $type && isset($c['notagtext']) ? (string) $c['notagtext'] : '',
+            'prefix'       => self::taxopress_post_text($c, $is_post, 'before'),
+            'emptyText'    => self::taxopress_post_text($c, $is_post, 'notagtext'),
         );
-        return self::apply_term_filters($attributes, $c, 'post' !== $type);
+        return self::apply_term_filters($attributes, $c, !$is_post);
+    }
+
+    /**
+     * Resolve the item limit from TaxoPress max/number settings.
+     *
+     * @param array $c TaxoPress settings.
+     * @return int
+     */
+    private static function taxopress_number(array $c) {
+        if (isset($c['max'])) {
+            return (int) $c['max'];
+        }
+        return self::int_setting($c, 'number', 0);
+    }
+
+    /**
+     * Return a post-display-only TaxoPress text setting.
+     *
+     * @param array  $c       TaxoPress settings.
+     * @param bool   $is_post Whether this is a post terms display.
+     * @param string $key     Setting key.
+     * @return string
+     */
+    private static function taxopress_post_text(array $c, $is_post, $key) {
+        return $is_post ? self::string_setting($c, $key, '') : '';
     }
 
     /**
@@ -578,10 +649,10 @@ final class SEOProStack_Term_Legacy {
     private static function tag_groups_attributes($display, array $atts) {
         $taxonomy   = self::tag_groups_taxonomy($atts);
         $groups     = self::tag_groups_ids($atts);
-        $order      = isset($atts['orderby']) ? strtolower((string) $atts['orderby']) : 'name';
-        $post_id    = isset($atts['tags_post_id']) ? (int) $atts['tags_post_id'] : -1;
-        $unassigned = !empty($atts['show_not_assigned']) && !in_array((string) $atts['show_not_assigned'], array('0', 'false'), true);
-        $hide_empty = !isset($atts['hide_empty']) || !in_array((string) $atts['hide_empty'], array('0', 'false', ''), true);
+        $order      = self::valid_order(strtolower(self::string_setting($atts, 'orderby', 'name')));
+        $post_id    = self::int_setting($atts, 'tags_post_id', -1);
+        $unassigned = self::tag_groups_bool($atts, 'show_not_assigned', false);
+        $hide_empty = self::tag_groups_bool($atts, 'hide_empty', true);
 
         $layouts    = array('tabs' => 'cloud', 'accordion' => 'cloud', 'headings' => 'cloud', 'index' => 'index', 'list' => 'list', 'cloud' => 'cloud');
         $attributes = array(
@@ -592,9 +663,9 @@ final class SEOProStack_Term_Legacy {
             'groupStyle'     => in_array($display, array('tabs', 'accordion'), true) ? $display : 'headings',
             'groups'         => $groups,
             'showUnassigned' => $unassigned,
-            'orderBy'        => in_array($order, array('count', 'random'), true) ? $order : 'name',
-            'number'         => isset($atts['amount']) ? max(0, (int) $atts['amount']) : 0,
-            'minCount'       => isset($atts['threshold']) ? max(0, (int) $atts['threshold']) : 0,
+            'orderBy'        => $order,
+            'number'         => max(0, self::int_setting($atts, 'amount', 0)),
+            'minCount'       => max(0, self::int_setting($atts, 'threshold', 0)),
             'smallest'       => self::scaled_size($atts, 'smallest', 16, 0.75),
             'largest'        => self::scaled_size($atts, 'largest', 16, 1.375),
             'showCount'      => 'list' === $display && !empty($atts['show_tag_count']),
@@ -605,6 +676,21 @@ final class SEOProStack_Term_Legacy {
             $attributes['postId'] = $post_id;
         }
         return self::apply_term_filters($attributes, $atts, true);
+    }
+
+    /**
+     * Parse a Tag Groups boolean-like attribute.
+     *
+     * @param array  $atts          Tag Groups attributes.
+     * @param string $key           Attribute key.
+     * @param bool   $default_value Fallback when unset or empty.
+     * @return bool
+     */
+    private static function tag_groups_bool(array $atts, $key, $default_value) {
+        if (!isset($atts[$key]) || '' === (string) $atts[$key]) {
+            return $default_value;
+        }
+        return !in_array((string) $atts[$key], array('0', 'false'), true);
     }
 
     /**

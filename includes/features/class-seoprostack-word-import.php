@@ -489,20 +489,62 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
      */
     private function paragraph_meta(DOMElement $p) {
         $ppr   = $this->child($p, 'pPr');
-        $style = $ppr && ($s = $this->child($ppr, 'pStyle')) ? $this->attr($s, 'val') : '';
-        $num   = $ppr ? $this->num_pr($ppr) : null;
+        $style = $this->paragraph_style($ppr);
+        $num   = $this->paragraph_numbering($ppr, $style);
+        $level = $this->paragraph_heading_level($ppr, $style);
+        return array($style, $num, $level);
+    }
+
+    /**
+     * Read the style ID from a paragraph's pPr element.
+     *
+     * @param DOMElement|null $ppr w:pPr element.
+     * @return string
+     */
+    private function paragraph_style($ppr) {
+        if (!$ppr instanceof DOMElement) {
+            return '';
+        }
+        $s = $this->child($ppr, 'pStyle');
+        return $s ? $this->attr($s, 'val') : '';
+    }
+
+    /**
+     * Resolve effective numbering info for a paragraph.
+     *
+     * @param DOMElement|null $ppr   w:pPr element.
+     * @param string          $style Paragraph style ID.
+     * @return array|null
+     */
+    private function paragraph_numbering($ppr, $style) {
+        $num = $ppr instanceof DOMElement ? $this->num_pr($ppr) : null;
         if (!$num && '' !== $style) {
             $num = $this->style_value($style, 'num');
         }
         if ($num && ('0' === $num['id'] || !isset($this->numbering[$num['id']]))) {
-            $num = null;
+            return null;
         }
+        return $num;
+    }
+
+    /**
+     * Resolve the heading level (1-6, or 0 for non-heading) of a paragraph.
+     *
+     * @param DOMElement|null $ppr   w:pPr element.
+     * @param string          $style Paragraph style ID.
+     * @return int
+     */
+    private function paragraph_heading_level($ppr, $style) {
         $level = '' !== $style ? (int) $this->style_value($style, 'level') : 0;
-        if (!$level && $ppr && ($o = $this->child($ppr, 'outlineLvl'))) {
-            $outline = (int) $this->attr($o, 'val') + 1;
-            $level   = $outline <= 6 ? $outline : 0;
+        if ($level || !$ppr instanceof DOMElement) {
+            return $level;
         }
-        return array($style, $num, $level);
+        $o = $this->child($ppr, 'outlineLvl');
+        if (!$o) {
+            return 0;
+        }
+        $outline = (int) $this->attr($o, 'val') + 1;
+        return $outline <= 6 ? $outline : 0;
     }
 
     /**
@@ -639,22 +681,33 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
             return $format;
         }
         foreach (array('b' => 'strong', 'i' => 'em', 'strike' => 's', 'dstrike' => 's') as $prop => $tag) {
-            $el = $this->child($rpr, $prop);
-            if ($el && !in_array(strtolower($this->attr($el, 'val')), array('0', 'false', 'off'), true)) {
+            if ($this->run_toggle_on($rpr, $prop, array('0', 'false', 'off'))) {
                 $format[$tag] = true;
             }
         }
-        $u = $this->child($rpr, 'u');
-        if ($u && !in_array(strtolower($this->attr($u, 'val')), array('none', '0', 'false'), true) && '' === $href) {
+        if ('' === $href && $this->run_toggle_on($rpr, 'u', array('none', '0', 'false'))) {
             $format['u'] = true;
         }
-        $va = $this->child($rpr, 'vertAlign');
-        if ($va && 'superscript' === $this->attr($va, 'val')) {
-            $format['sup'] = true;
-        } elseif ($va && 'subscript' === $this->attr($va, 'val')) {
-            $format['sub'] = true;
+        $align_map = array('superscript' => 'sup', 'subscript' => 'sub');
+        $va        = $this->child($rpr, 'vertAlign');
+        $val       = $va ? $this->attr($va, 'val') : '';
+        if (isset($align_map[$val])) {
+            $format[$align_map[$val]] = true;
         }
         return $format;
+    }
+
+    /**
+     * Whether a boolean-style rPr child property is present and enabled.
+     *
+     * @param DOMElement $rpr        w:rPr element.
+     * @param string     $prop       Child local name.
+     * @param string[]   $off_values Lowercase attribute values that disable it.
+     * @return bool
+     */
+    private function run_toggle_on(DOMElement $rpr, $prop, array $off_values) {
+        $el = $this->child($rpr, $prop);
+        return $el && !in_array(strtolower($this->attr($el, 'val')), $off_values, true);
     }
 
     /**

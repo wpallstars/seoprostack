@@ -421,11 +421,8 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
         if (isset($copy['taxonomies'])) {
             self::copy_terms($post, $new_id);
         }
-        if (isset($copy['format']) && post_type_supports($post->post_type, 'post-formats')) {
-            $format = get_post_format($post);
-            if ($format) {
-                set_post_format($new_id, $format);
-            }
+        if (isset($copy['format'])) {
+            self::copy_post_format($post, $new_id);
         }
         if (isset($copy['meta'])) {
             self::copy_meta($post->ID, $new_id);
@@ -434,10 +431,36 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
             set_post_thumbnail($new_id, (int) get_post_thumbnail_id($post));
         }
         if (isset($copy['template'])) {
-            $template = get_post_meta($post->ID, '_wp_page_template', true);
-            if ($template) {
-                update_post_meta($new_id, '_wp_page_template', $template);
-            }
+            self::copy_page_template($post->ID, $new_id);
+        }
+    }
+
+    /**
+     * Copy the post format when the post type supports formats.
+     *
+     * @param WP_Post $post   Original post.
+     * @param int     $new_id New post ID.
+     */
+    private static function copy_post_format(WP_Post $post, $new_id) {
+        if (!post_type_supports($post->post_type, 'post-formats')) {
+            return;
+        }
+        $format = get_post_format($post);
+        if ($format) {
+            set_post_format($new_id, $format);
+        }
+    }
+
+    /**
+     * Copy the page template meta when set.
+     *
+     * @param int $source_id Original post ID.
+     * @param int $new_id    New post ID.
+     */
+    private static function copy_page_template($source_id, $new_id) {
+        $template = get_post_meta($source_id, '_wp_page_template', true);
+        if ($template) {
+            update_post_meta($new_id, '_wp_page_template', $template);
         }
     }
 

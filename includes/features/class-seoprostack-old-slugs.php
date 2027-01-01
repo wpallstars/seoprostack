@@ -496,8 +496,6 @@ JS;
         $used   = get_post_meta($post->ID, self::USED, true);
         $time   = is_array($used) && !empty($used[$slug]) ? (int) $used[$slug] : 0;
         $remove = wp_nonce_url(add_query_arg(array('action' => self::ACTION, 'mid' => (int) $row->meta_id), admin_url('admin-post.php')), self::ACTION);
-        $type   = get_post_type_object($post->post_type);
-        $title  = '' !== $post->post_title ? $post->post_title : __('(no title)', 'seoprostack');
         ?>
         <tr>
             <th scope="row" class="check-column"><input type="checkbox" name="mids[]" value="<?php echo (int) $row->meta_id; ?>" aria-label="<?php echo esc_attr($slug); ?>"></th>
@@ -507,26 +505,41 @@ JS;
                     <div class="row-actions"><span class="delete"><a class="submitdelete" href="<?php echo esc_url($remove); ?>"><?php esc_html_e('Remove', 'seoprostack'); ?></a></span></div>
                 <?php endif; ?>
             </td>
-            <td>
-                <?php
-                $link = get_edit_post_link($post->ID);
-                echo $link ? '<a href="' . esc_url($link) . '">' . esc_html($title) . '</a>' : esc_html($title);
-                if ($type) {
-                    echo ' <span class="description">(' . esc_html($type->labels->singular_name) . ')</span>';
-                }
-                ?>
-            </td>
-            <td><?php
-            if ($time) {
-                /* translators: %s: time ago, such as "3 days" */
-                echo esc_html(sprintf(__('%s ago', 'seoprostack'), human_time_diff($time)));
-            } else {
-                /* translators: %s: date */
-                echo esc_html(sprintf(__('Not since %s', 'seoprostack'), date_i18n(get_option('date_format'), $since)));
-            }
-            ?></td>
+            <td><?php self::render_post_cell($post); ?></td>
+            <td><?php echo esc_html(self::format_last_used($time, $since)); ?></td>
         </tr>
         <?php
+    }
+
+    /**
+     * Render the post title and post type cell for an old address row.
+     *
+     * @param WP_Post $post Target post.
+     */
+    private static function render_post_cell(WP_Post $post) {
+        $type  = get_post_type_object($post->post_type);
+        $title = '' !== $post->post_title ? $post->post_title : __('(no title)', 'seoprostack');
+        $link  = get_edit_post_link($post->ID);
+        echo $link ? '<a href="' . esc_url($link) . '">' . esc_html($title) . '</a>' : esc_html($title);
+        if ($type) {
+            echo ' <span class="description">(' . esc_html($type->labels->singular_name) . ')</span>';
+        }
+    }
+
+    /**
+     * Format the last-used timestamp for an old address row.
+     *
+     * @param int $time  Last-used Unix timestamp (0 when never used).
+     * @param int $since Timestamp tracking started.
+     * @return string
+     */
+    private static function format_last_used($time, $since) {
+        if ($time) {
+            /* translators: %s: time ago, such as "3 days" */
+            return sprintf(__('%s ago', 'seoprostack'), human_time_diff($time));
+        }
+        /* translators: %s: date */
+        return sprintf(__('Not since %s', 'seoprostack'), date_i18n(get_option('date_format'), $since));
     }
 
     /**

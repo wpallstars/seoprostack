@@ -1467,12 +1467,23 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
             $counts['skipped']++;
             return;
         }
+        self::assign_pretty_link_terms($post_id, $row, $terms);
+        $slugs[self::key($slug)] = true;
+        $counts['added']++;
+    }
+
+    /**
+     * Assign imported Pretty Links categories to a newly created short link.
+     *
+     * @param int                 $post_id New short link post ID.
+     * @param array               $row     Pretty Link row.
+     * @param array<int,string[]> $terms   Category names keyed by link_cpt_id.
+     */
+    private static function assign_pretty_link_terms($post_id, array $row, array $terms) {
         $cpt_id = isset($row['link_cpt_id']) ? (int) $row['link_cpt_id'] : 0;
         if ($cpt_id && !empty($terms[$cpt_id])) {
             wp_set_object_terms($post_id, array_values(array_unique($terms[$cpt_id])), self::TAX);
         }
-        $slugs[self::key($slug)] = true;
-        $counts['added']++;
     }
 
     /**
@@ -1515,31 +1526,83 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
      * @return array
      */
     private static function build_pretty_link_post($id, array $row, $slug, array $dates) {
-        $url    = esc_url_raw(trim((string) $row['url'], " \n\r\t\v\x00"));
-        $status = isset($row['redirect_type']) && in_array((string) $row['redirect_type'], self::STATUSES, true) ? (string) $row['redirect_type'] : '302';
-        $on     = '' !== $url && (!isset($row['link_status']) || 'disabled' !== $row['link_status']);
-        $post   = array(
+        $url  = esc_url_raw(trim((string) $row['url'], " \n\r\t\v\x00"));
+        $on   = '' !== $url && (!isset($row['link_status']) || 'disabled' !== $row['link_status']);
+        $post = array(
             'post_type'   => self::TYPE,
             'post_status' => $on ? 'publish' : 'draft',
-            'post_title'  => '' !== trim((string) $row['name'], " \n\r\t\v\x00") ? sanitize_text_field((string) $row['name']) : $slug,
+            'post_title'  => self::import_post_title($row['name'], $slug),
             'post_author' => get_current_user_id(),
-            'meta_input'  => array(
-                self::META . 'slug'      => $slug,
-                self::META . 'url'       => $url,
-                self::META . 'status'    => $status,
-                self::META . 'nofollow'  => empty($row['nofollow']) ? 0 : 1,
-                self::META . 'sponsored' => empty($row['sponsored']) ? 0 : 1,
-                self::META . 'track'     => isset($row['track_me']) && empty($row['track_me']) ? 0 : 1,
-                self::META . 'clicks'    => isset($row['clicks']) ? max(0, (int) $row['clicks']) : 0,
-                self::META . 'uniques'   => isset($row['uniques']) ? max(0, (int) $row['uniques']) : 0,
-                self::META . 'prli'      => $id,
-            ),
+            'meta_input'  => self::pretty_link_meta($id, $row, $slug, $url),
+        );
+        return self::apply_pretty_link_dates($post, $row, $dates);
+    }
+
+    /**
+     * Build meta_input for a Pretty Links import row.
+     *
+     * @param int|string $id   Pretty Link row ID.
+     * @param array      $row  Pretty Link row.
+     * @param string     $slug Cleaned slug.
+     * @param string     $url  Sanitized target URL.
+     * @return array
+     */
+    private static function pretty_link_meta($id, array $row, $slug, $url) {
+        $status = isset($row['redirect_type']) && in_array((string) $row['redirect_type'], self::STATUSES, true) ? (string) $row['redirect_type'] : '302';
+        $meta   = array(
+            self::META . 'slug'      => $slug,
+            self::META . 'url'       => $url,
+            self::META . 'status'    => $status,
+            self::META . 'nofollow'  => self::flag_int($row, 'nofollow', false),
+            self::META . 'sponsored' => self::flag_int($row, 'sponsored', false),
+            self::META . 'track'     => self::flag_int($row, 'track_me', true),
+            self::META . 'clicks'    => self::non_negative_int($row, 'clicks'),
+            self::META . 'uniques'   => self::non_negative_int($row, 'uniques'),
+            self::META . 'prli'      => $id,
         );
         $note = isset($row['description']) ? sanitize_textarea_field((string) $row['description']) : '';
         if ('' !== $note) {
-            $post['meta_input'][self::META . 'note'] = $note;
+            $meta[self::META . 'note'] = $note;
         }
-        return self::apply_pretty_link_dates($post, $row, $dates);
+        return $meta;
+    }
+
+    /**
+     * Sanitize an imported link title, falling back to its slug.
+     *
+     * @param mixed  $raw_title Raw title value.
+     * @param string $slug      Fallback slug.
+     * @return string
+     */
+    private static function import_post_title($raw_title, $slug) {
+        $title = trim((string) $raw_title, " \n\r\t\v\x00");
+        return '' !== $title ? sanitize_text_field($title) : $slug;
+    }
+
+    /**
+     * Convert an imported boolean-like row field to 0 or 1.
+     *
+     * @param array  $row           Source row.
+     * @param string $key           Field key.
+     * @param bool   $default_value Value when key is unset.
+     * @return int
+     */
+    private static function flag_int(array $row, $key, $default_value) {
+        if (!isset($row[$key])) {
+            return $default_value ? 1 : 0;
+        }
+        return empty($row[$key]) ? 0 : 1;
+    }
+
+    /**
+     * Read a non-negative integer field from an imported row.
+     *
+     * @param array  $row Source row.
+     * @param string $key Field key.
+     * @return int
+     */
+    private static function non_negative_int(array $row, $key) {
+        return isset($row[$key]) ? max(0, (int) $row[$key]) : 0;
     }
 
     /**
@@ -1751,7 +1814,7 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
         $post = array(
             'post_type'   => self::TYPE,
             'post_status' => $on ? 'publish' : 'draft',
-            'post_title'  => '' !== trim((string) $row['post_title'], " \n\r\t\v\x00") ? sanitize_text_field((string) $row['post_title']) : $slug,
+            'post_title'  => self::import_post_title($row['post_title'], $slug),
             'post_author' => get_current_user_id(),
             'meta_input'  => array(
                 self::META . 'slug'      => $slug,
@@ -1766,6 +1829,17 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
                 self::META . 'surl'      => $id,
             ),
         );
+        return self::apply_lasso_dates($post, $row);
+    }
+
+    /**
+     * Attach original post_date/post_date_gmt to a Lasso Lite import payload.
+     *
+     * @param array $post Post array.
+     * @param array $row  Lasso Lite row.
+     * @return array
+     */
+    private static function apply_lasso_dates(array $post, array $row) {
         // Drafts have no GMT date; WordPress works it out from the local one.
         if ('0000-00-00 00:00:00' !== (string) $row['post_date']) {
             $post['post_date'] = (string) $row['post_date'];

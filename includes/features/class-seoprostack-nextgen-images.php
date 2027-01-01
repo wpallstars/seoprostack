@@ -626,16 +626,37 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             }
             $made = (int) ($record['files'][$name]['webp'] ?? 0);
             $webp = 'avif' === $format && isset($formats['webp']) ? self::webp_bytes($path, $made) : 0;
-            // An AVIF copy left out for its WebP copy is tried again when
-            // that changes or is no longer made.
-            $retry         = 'avif' === $format && $made !== (int) ($previous['files'][$name]['webp'] ?? 0);
-            $prev_not_tiny = isset($previous['files'][$name][$format]) && 0 === $previous['files'][$name][$format];
-            if ($same && !$redo[$format] && !$retry && $prev_not_tiny && !is_file($path . '.' . $format)) {
+            if (self::should_skip_unchanged_format($path, $name, $format, $made, $previous, $redo, $same)) {
                 $record['files'][$name][$format] = 0;
                 continue;
             }
             $record['files'][$name][$format] = self::convert_file($path, $format, $force || $redo[$format], $webp);
         }
+    }
+
+    /**
+     * Whether a previously skipped format can stay skipped without reconversion.
+     *
+     * @param string              $path     Full path to source file.
+     * @param string              $name     File basename.
+     * @param string              $format   Target format key.
+     * @param int                 $made     Newly generated WebP size in bytes.
+     * @param array               $previous Previous conversion record.
+     * @param array<string,bool>  $redo     Formats requiring reconversion.
+     * @param bool                $same     Whether the source file size is unchanged.
+     * @return bool
+     */
+    private static function should_skip_unchanged_format($path, $name, $format, $made, array $previous, array $redo, $same) {
+        if (!$same || !empty($redo[$format])) {
+            return false;
+        }
+        // An AVIF copy left out for its WebP copy is tried again when
+        // that changes or is no longer made.
+        if ('avif' === $format && $made !== (int) ($previous['files'][$name]['webp'] ?? 0)) {
+            return false;
+        }
+        $prev_not_tiny = isset($previous['files'][$name][$format]) && 0 === $previous['files'][$name][$format];
+        return $prev_not_tiny && !is_file($path . '.' . $format);
     }
 
     /**
@@ -2677,7 +2698,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
         try {
             $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
             foreach ($files as $file) {
-                if ($file->isLink() || !$file->isFile() || !preg_match('/\.sps-tmp[A-Za-z0-9]{6}\.[a-z0-9]+$/', $file->getFilename())) {
+                if (!self::is_temp_file($file)) {
                     continue;
                 }
                 $name = $file->getPathname();
@@ -2699,6 +2720,16 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
         } catch (UnexpectedValueException $error) {
             return;
         }
+    }
+
+    /**
+     * Whether a filesystem entry is a regular temporary conversion file.
+     *
+     * @param SplFileInfo $file Directory entry.
+     * @return bool
+     */
+    private static function is_temp_file(SplFileInfo $file) {
+        return !$file->isLink() && $file->isFile() && 1 === preg_match('/\.sps-tmp[A-Za-z0-9]{6}\.[a-z0-9]+$/', $file->getFilename());
     }
 
     /**
@@ -2845,8 +2876,8 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
      */
     private static function panel_delivery_status() {
         $state  = (array) get_site_option(self::RULES, array());
-        $status = isset($state['status']) ? $state['status'] : '';
-        $sites  = isset($state['sites']) && is_array($state['sites']) ? $state['sites'] : array();
+        $status = isset($state['status']) ? (string) $state['status'] : '';
+        $sites  = self::state_sites($state);
         if (self::picture_mode()) {
             self::picture_panel($status, $sites);
             return;
@@ -2861,16 +2892,46 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             return;
         }
         if ('written' === $status) {
-            $check = self::check_rules($sites);
-            if ('original' === $check) {
-                echo '<p>' . esc_html__('The rules are in the uploads folder’s .htaccess file, but a test request for a converted picture got the original, so browsers are sent the originals.', 'seoprostack') . ' ' . esc_html(self::retry_advice('mod_rewrite and mod_headers')) . '</p>';
-            } elseif ('copy' === $check) {
-                echo '<p>' . esc_html__('Browsers get the copies through rules in the uploads folder’s .htaccess file. A test request got a copy.', 'seoprostack') . '</p>';
-            } else {
-                echo '<p>' . esc_html__('Browsers get the copies through rules in the uploads folder’s .htaccess file.', 'seoprostack') . '</p>';
-            }
+            self::panel_htaccess_status($sites);
             return;
         }
+        self::panel_unwritable_htaccess($sites);
+    }
+
+    /**
+     * Extract the recorded sites map from the rules state option.
+     *
+     * @param array $state Rules state option value.
+     * @return array
+     */
+    private static function state_sites(array $state) {
+        return isset($state['sites']) && is_array($state['sites']) ? $state['sites'] : array();
+    }
+
+    /**
+     * Render the .htaccess test-request result when rules are written.
+     *
+     * @param array $sites Sites using the rules.
+     */
+    private static function panel_htaccess_status(array $sites) {
+        $check = self::check_rules($sites);
+        if ('original' === $check) {
+            echo '<p>' . esc_html__('The rules are in the uploads folder’s .htaccess file, but a test request for a converted picture got the original, so browsers are sent the originals.', 'seoprostack') . ' ' . esc_html(self::retry_advice('mod_rewrite and mod_headers')) . '</p>';
+            return;
+        }
+        if ('copy' === $check) {
+            echo '<p>' . esc_html__('Browsers get the copies through rules in the uploads folder’s .htaccess file. A test request got a copy.', 'seoprostack') . '</p>';
+            return;
+        }
+        echo '<p>' . esc_html__('Browsers get the copies through rules in the uploads folder’s .htaccess file.', 'seoprostack') . '</p>';
+    }
+
+    /**
+     * Render manual .htaccess instructions when the file could not be written.
+     *
+     * @param array $sites Sites using the rules.
+     */
+    private static function panel_unwritable_htaccess(array $sites) {
         $fallback_sites = $sites ? $sites : array(get_current_blog_id() => self::site_rules());
         echo '<p>' . esc_html__('The uploads folder’s .htaccess file could not be changed. So browsers get the copies, add these lines to it:', 'seoprostack') . '</p>';
         echo '<pre class="sps-code">' . esc_html('# BEGIN ' . self::MARKER . "\n" . implode("\n", self::rules_for($fallback_sites)) . "\n# END " . self::MARKER) . '</pre>';

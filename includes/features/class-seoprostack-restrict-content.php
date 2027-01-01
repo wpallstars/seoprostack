@@ -1641,18 +1641,41 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
             return null;
         }
         $rule = self::cc_user_rule(
-            isset($settings['userStatus']) ? $settings['userStatus'] : '',
-            isset($settings['roleMatch']) ? $settings['roleMatch'] : 'any',
-            isset($settings['userRoles']) ? $settings['userRoles'] : array()
+            self::cc_setting($settings, 'userStatus', ''),
+            self::cc_setting($settings, 'roleMatch', 'any'),
+            self::cc_setting($settings, 'userRoles', array())
         );
-        $query    = isset($settings['conditions']) && is_array($settings['conditions']) ? $settings['conditions'] : array();
-        $items    = isset($query['items']) && is_array($query['items']) ? $query['items'] : array();
-        $operator = isset($query['logicalOperator']) ? $query['logicalOperator'] : 'and';
+        $query    = self::cc_array_key($settings, 'conditions');
+        $items    = self::cc_array_key($query, 'items');
+        $operator = self::cc_setting($query, 'logicalOperator', 'and');
         // Each condition must restrict on its own: one condition, or any of several.
         if (!$rule || !$items || (count($items) > 1 && 'or' !== $operator)) {
             return null;
         }
         return array('rule' => $rule, 'items' => $items);
+    }
+
+    /**
+     * Read a key from a Content Control array with a fallback.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Key name.
+     * @param mixed  $fallback Default when unset.
+     * @return mixed
+     */
+    private static function cc_setting(array $data, $key, $fallback) {
+        return isset($data[$key]) ? $data[$key] : $fallback;
+    }
+
+    /**
+     * Read an array value from a Content Control settings array.
+     *
+     * @param array  $data Source array.
+     * @param string $key  Key name.
+     * @return array
+     */
+    private static function cc_array_key(array $data, $key) {
+        return isset($data[$key]) && is_array($data[$key]) ? $data[$key] : array();
     }
 
     /**
@@ -1665,15 +1688,39 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
      * @return bool False when the item could not be imported.
      */
     private static function import_cc_item($item, array $names, array $rule, array &$result) {
-        $name = is_array($item) && isset($item['name']) && is_string($item['name']) ? $item['name'] : '';
-        if ('' === $name || !isset($names[$name]) || !empty($item['notOperand']) || (isset($item['type']) && 'rule' !== $item['type'])) {
+        if (!is_array($item)) {
+            return false;
+        }
+        $name = self::cc_item_name($item, $names);
+        if ('' === $name) {
             return false;
         }
         list($kind, $type) = $names[$name];
-        foreach (self::cc_ids(isset($item['options']) ? $item['options'] : array()) as $id) {
+        foreach (self::cc_ids(self::cc_setting($item, 'options', array())) as $id) {
             self::import_cc_target($kind, $type, $id, $rule, $result);
         }
         return true;
+    }
+
+    /**
+     * Validate a Content Control condition item and return its supported name.
+     *
+     * @param array                                  $item  Condition item.
+     * @param array<string,array{0:string,1:string}> $names Supported condition names.
+     * @return string Empty string when unsupported.
+     */
+    private static function cc_item_name(array $item, array $names) {
+        if (!isset($item['name']) || !is_string($item['name'])) {
+            return '';
+        }
+        $name = $item['name'];
+        if (!isset($names[$name]) || !empty($item['notOperand'])) {
+            return '';
+        }
+        if (isset($item['type']) && 'rule' !== $item['type']) {
+            return '';
+        }
+        return $name;
     }
 
     /**
