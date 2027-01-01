@@ -195,7 +195,7 @@ class SEOProStack_Preview_Links extends SEOProStack_Feature {
      * @param WP_Post $post       Post.
      */
     public static function expire_on_publish($new_status, $old_status, $post) {
-        if ('publish' === $new_status && $new_status !== $old_status) {
+        if ('publish' === $new_status && $new_status !== $old_status && $post->ID > 0) {
             delete_post_meta($post->ID, self::META);
         }
     }
@@ -390,7 +390,7 @@ class SEOProStack_Preview_Links extends SEOProStack_Feature {
                 'token'   => $valid ? (string) $link['token'] : wp_generate_password(24, false, false),
                 'expires' => time() + (int) SEOProStack_Settings::get('preview_links_days') * DAY_IN_SECONDS,
             ));
-        } else {
+        } elseif ($post_id > 0) {
             delete_post_meta($post_id, self::META);
         }
 

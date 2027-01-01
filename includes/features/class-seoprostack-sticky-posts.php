@@ -896,27 +896,11 @@ class SEOProStack_Sticky_Posts extends SEOProStack_Feature {
      */
     public static function kadence_query_vars($query, $meta = null, $loop_id = 0) {
         unset($meta);
-        // Only loops of posts: lift() cannot place bare IDs.
-        if (!is_array($query) || (isset($query['fields']) && !in_array($query['fields'], array('', 'all'), true))) {
+        $targets = self::kadence_loop_targets($query, $loop_id);
+        if (!$targets) {
             return $query;
         }
-        $only = array_map('intval', (array) SEOProStack_Settings::get('sticky_posts_kadence_loops'));
-        if ($only && !in_array((int) $loop_id, $only, true)) {
-            return $query;
-        }
-        $wanted = isset($query['post_type']) && '' !== $query['post_type'] ? (array) $query['post_type'] : array('post');
-        $types  = array_values(array_intersect($wanted, (array) SEOProStack_Settings::get('sticky_posts_types')));
-        $ids    = array_map('intval', (array) get_option('sticky_posts', array()));
-        $out    = isset($query['post__not_in']) ? array_map('intval', (array) $query['post__not_in']) : array();
-        $in     = !empty($query['post__in']) ? array_map('intval', (array) $query['post__in']) : array();
-        // Pins the loop leaves out itself stay out.
-        $ids = array_values(array_diff($ids, $out));
-        if ($in) {
-            $ids = array_values(array_intersect($ids, $in));
-        }
-        if (!$types || !$ids) {
-            return $query;
-        }
+        list($types, $ids, $in, $out) = $targets;
 
         // The pinned items this loop shows, in its own order and filters.
         $pinned = self::kadence_pinned($query, $types, $ids, $in);
@@ -934,28 +918,87 @@ class SEOProStack_Sticky_Posts extends SEOProStack_Feature {
             $query['post__not_in'] = array_merge($out, $pinned); // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_post__not_in -- see above.
         }
 
+        list($slice, $take) = self::kadence_page_slice($query, $pinned);
+        $query[self::LOOP]  = array('types' => $types, 'ids' => $slice, 'take' => $take, 'count' => count($pinned));
+        return $query;
+    }
+
+    /**
+     * Resolve pinnable post types and candidate sticky IDs for a Kadence loop.
+     *
+     * @param mixed $query   WP_Query arguments.
+     * @param int   $loop_id Query loop ID.
+     * @return array{0:array,1:int[],2:int[],3:int[]}|null
+     */
+    private static function kadence_loop_targets($query, $loop_id) {
+        if (!is_array($query) || !self::kadence_loop_allowed($query, $loop_id)) {
+            return null;
+        }
+        $wanted = isset($query['post_type']) && '' !== $query['post_type'] ? (array) $query['post_type'] : array('post');
+        $types  = array_values(array_intersect($wanted, (array) SEOProStack_Settings::get('sticky_posts_types')));
+        $ids    = array_map('intval', (array) get_option('sticky_posts', array()));
+        $out    = self::kadence_query_int_list($query, 'post__not_in');
+        $in     = self::kadence_query_int_list($query, 'post__in');
+        // Pins the loop leaves out itself stay out.
+        $ids = array_values(array_diff($ids, $out));
+        if ($in) {
+            $ids = array_values(array_intersect($ids, $in));
+        }
+        return ($types && $ids) ? array($types, $ids, $in, $out) : null;
+    }
+
+    /**
+     * Whether a Kadence query loop is eligible for sticky post pinning.
+     *
+     * @param array $query   WP_Query arguments.
+     * @param int   $loop_id Query loop ID.
+     * @return bool
+     */
+    private static function kadence_loop_allowed(array $query, $loop_id) {
+        // Only loops of posts: lift() cannot place bare IDs.
+        if (isset($query['fields']) && !in_array($query['fields'], array('', 'all'), true)) {
+            return false;
+        }
+        $only = array_map('intval', (array) SEOProStack_Settings::get('sticky_posts_kadence_loops'));
+        return !$only || in_array((int) $loop_id, $only, true);
+    }
+
+    /**
+     * Extract an integer ID list from WP_Query arguments.
+     *
+     * @param array  $query WP_Query arguments.
+     * @param string $key   Argument key.
+     * @return int[]
+     */
+    private static function kadence_query_int_list(array $query, $key) {
+        return !empty($query[$key]) ? array_map('intval', (array) $query[$key]) : array();
+    }
+
+    /**
+     * Slice pinned IDs for the current page and adjust the query offset.
+     *
+     * @param array $query  WP_Query arguments (by reference).
+     * @param int[] $pinned Pinned IDs shown by the loop.
+     * @return array{0:int[],1:int}
+     */
+    private static function kadence_page_slice(array &$query, array $pinned) {
         $count = count($pinned);
         $per   = isset($query['posts_per_page']) ? (int) $query['posts_per_page'] : 0;
         if ($per > 0) {
             // Kadence pages with an offset: perPage × (page − 1) plus the
             // loop's own offset. Pinned items fill the first places, then
             // the rest follow, so the rest start that many places earlier.
-            $paged = isset($query['paged']) ? max(1, (int) $query['paged']) : 1;
-            $start = isset($query['offset']) ? max(0, (int) $query['offset']) : $per * ($paged - 1);
-            $slice = array_slice($pinned, $start, $per);
+            $paged           = isset($query['paged']) ? max(1, (int) $query['paged']) : 1;
+            $start           = isset($query['offset']) ? max(0, (int) $query['offset']) : $per * ($paged - 1);
+            $slice           = array_slice($pinned, $start, $per);
             $query['offset'] = max(0, $start - $count);
             // An offset of 0 counts as none, and WP_Query would page instead.
             $query['paged'] = 1;
-            $take  = $per - count($slice);
-        } else {
-            // No page size (an inherited query): all pinned items on page 1.
-            $first = empty($query['offset']) && (empty($query['paged']) || (int) $query['paged'] <= 1);
-            $slice = $first ? $pinned : array();
-            $take  = -1;
+            return array($slice, $per - count($slice));
         }
-
-        $query[self::LOOP] = array('types' => $types, 'ids' => $slice, 'take' => $take, 'count' => $count);
-        return $query;
+        // No page size (an inherited query): all pinned items on page 1.
+        $first = empty($query['offset']) && (empty($query['paged']) || (int) $query['paged'] <= 1);
+        return array($first ? $pinned : array(), -1);
     }
 
     /**
@@ -1089,7 +1132,7 @@ class SEOProStack_Sticky_Posts extends SEOProStack_Feature {
      */
     public static function posts_orderby($orderby, $query) {
         global $wpdb;
-        if (!$query instanceof WP_Query || !$query->get(self::STABLE) || '' === trim((string) $orderby)) {
+        if (!$query instanceof WP_Query || !$query->get(self::STABLE) || '' === trim((string) $orderby, " \n\r\t\v\x00")) {
             return $orderby;
         }
         if (preg_match('/\bRAND\s*\(|\bFIELD\s*\(|(^|[\s.,(])ID\b/i', $orderby)) {
@@ -1263,8 +1306,8 @@ class SEOProStack_Sticky_Posts extends SEOProStack_Feature {
             'ignore_sticky_posts' => true,
             'seoprostack_sticky'  => false,
         )));
-        $query->found_posts   = (int) $loop['count'] + (int) $rest->found_posts;
-        $query->max_num_pages = (int) ceil($query->found_posts / max(1, (int) $loop['limit'][1]));
+        $query->found_posts   = max(0, (int) $loop['count'] + (int) $rest->found_posts);
+        $query->max_num_pages = max(0, (int) ceil($query->found_posts / max(1, (int) $loop['limit'][1])));
     }
 
     /**

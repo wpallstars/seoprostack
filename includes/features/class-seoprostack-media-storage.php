@@ -1858,7 +1858,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         if (self::fresh_removed($id) !== $removed || !update_post_meta($id, self::META, $record, $old)) {
             return false;
         }
-        if ($removed) {
+        if ($removed && $id > 0) {
             delete_post_meta($id, self::REMOVED, $removed);
         }
         return true;
@@ -1895,7 +1895,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             update_post_meta($id, '_seoprostack_nextgen', $nextgen);
         }
         wp_update_attachment_metadata($id, $meta);
-        delete_post_meta($id, self::LOCAL);
+        if ($id > 0) {
+            delete_post_meta($id, self::LOCAL);
+        }
     }
 
     /**
@@ -2200,7 +2202,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             delete_option(self::delete_job_name($config['signature'], $key));
         }
         delete_option(self::JOB . 'retry_' . $id);
-        delete_post_meta($id, self::STUCK);
+        if ($id > 0) {
+            delete_post_meta($id, self::STUCK);
+        }
         delete_transient(self::COUNTS);
         self::$maps = array();
         return self::handover_published($id, $generation);
@@ -2242,7 +2246,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
     private static function handover_published($id, $generation) {
         self::fresh($id);
         if (get_post_meta($id, self::GENERATION, true) !== $generation) {
-            delete_post_meta($id, self::DONE);
+            if ($id > 0) {
+                delete_post_meta($id, self::DONE);
+            }
             self::schedule(10);
             return 'deferred';
         }
@@ -3010,7 +3016,10 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
      * @param int $id Attachment ID.
      */
     public static function forget_removed($id) {
-        delete_post_meta((int) $id, self::REMOVED);
+        $id = (int) $id;
+        if ($id > 0) {
+            delete_post_meta($id, self::REMOVED);
+        }
         self::forget($id);
         delete_transient(self::COUNTS);
     }
@@ -3139,10 +3148,14 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             return;
         }
         // Never expose a new generation with the previous completion marker.
-        delete_post_meta($id, self::DONE);
+        if ($id > 0) {
+            delete_post_meta($id, self::DONE);
+        }
         update_post_meta($id, self::GENERATION, wp_generate_uuid4());
         // Also invalidate a worker's marker written during the generation change.
-        delete_post_meta($id, self::DONE);
+        if ($id > 0) {
+            delete_post_meta($id, self::DONE);
+        }
         self::forget($id);
         delete_transient(self::COUNTS);
         // An old retry must not delay a new edit.
@@ -4705,7 +4718,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
             }
             $removed = self::fresh_removed($id);
         }
-        delete_post_meta($id, self::STUCK);
+        if ($id > 0) {
+            delete_post_meta($id, self::STUCK);
+        }
         self::forget($id);
         delete_transient(self::COUNTS);
         return true;
@@ -4759,7 +4774,7 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         unset($removed['files'][$key]);
         if ($removed['files']) {
             update_post_meta($id, self::REMOVED, $removed);
-        } else {
+        } elseif ($id > 0) {
             delete_post_meta($id, self::REMOVED);
         }
     }
@@ -6503,7 +6518,9 @@ class SEOProStack_Media_Storage extends SEOProStack_Feature {
         self::url_store($config['signature'], array_map('strval', array_keys($record['files'])), $id);
         delete_option(self::JOB . 'retry_' . $id);
         // A new inventory: Remove local copies looks at it again.
-        delete_post_meta($id, self::LOCAL);
+        if ($id > 0) {
+            delete_post_meta($id, self::LOCAL);
+        }
         self::forget($id);
         return true;
     }

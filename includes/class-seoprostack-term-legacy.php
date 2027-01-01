@@ -205,7 +205,7 @@ final class SEOProStack_Term_Legacy {
                 continue;
             }
             $name = sanitize_key($tax['name']);
-            if ('' === $name || taxonomy_exists($name) || in_array($name, $off, true)) {
+            if (!$name || taxonomy_exists($name) || in_array($name, $off, true)) {
                 continue;
             }
             register_taxonomy($name, self::taxonomy_types($tax), self::taxonomy_args($tax, $name));
@@ -245,17 +245,9 @@ final class SEOProStack_Term_Legacy {
      * @return array
      */
     private static function taxonomy_args(array $tax, $name) {
-        $plural   = isset($tax['label']) && '' !== (string) $tax['label'] ? (string) $tax['label'] : $name;
-        $singular = isset($tax['singular_label']) && '' !== (string) $tax['singular_label'] ? (string) $tax['singular_label'] : $plural;
-        $labels   = array('name' => $plural, 'singular_name' => $singular);
-        foreach ((array) (isset($tax['labels']) ? $tax['labels'] : array()) as $key => $label) {
-            if (is_string($key) && is_string($label) && '' !== $label) {
-                $labels[$key] = $label;
-            }
-        }
-
-        $public  = self::flag($tax, 'public', true);
-        $rewrite = self::flag($tax, 'rewrite', true);
+        list($plural, $labels) = self::taxonomy_labels($tax, $name);
+        $public                = self::flag($tax, 'public', true);
+        $rewrite               = self::flag($tax, 'rewrite', true);
         if ($rewrite) {
             $rewrite = array(
                 'slug'         => !empty($tax['rewrite_slug']) ? (string) $tax['rewrite_slug'] : $name,
@@ -268,16 +260,6 @@ final class SEOProStack_Term_Legacy {
             $query_var = (string) $tax['query_var_slug'];
         }
         $show_ui = self::flag($tax, 'show_ui', true);
-
-        $default_term = null;
-        if (!empty($tax['default_term'])) {
-            $parts = array_filter(array_map('trim', explode(',', (string) $tax['default_term'])));
-            if ($parts) {
-                // register_taxonomy() takes one default term.
-                $first        = reset($parts);
-                $default_term = array('name' => $first, 'slug' => sanitize_title($first));
-            }
-        }
 
         $args = array(
             'labels'             => $labels,
@@ -295,7 +277,7 @@ final class SEOProStack_Term_Legacy {
             'show_in_rest'       => self::flag($tax, 'show_in_rest', true),
             'show_in_quick_edit' => self::flag($tax, 'show_in_quick_edit', $show_ui),
             'show_tagcloud'      => self::flag($tax, 'show_tagcloud', true),
-            'default_term'       => $default_term,
+            'default_term'       => self::taxonomy_default_term($tax),
         );
         if (!empty($tax['rest_base'])) {
             $args['rest_base'] = sanitize_key($tax['rest_base']);
@@ -308,6 +290,91 @@ final class SEOProStack_Term_Legacy {
          * @param array  $tax  TaxoPress' saved settings for it.
          */
         return (array) apply_filters('seoprostack_taxopress_taxonomy_args', $args, $name, $tax);
+    }
+
+    /**
+     * Build taxonomy labels array from TaxoPress settings.
+     *
+     * @param array  $tax  Saved taxonomy.
+     * @param string $name Taxonomy name.
+     * @return array{0:string,1:array<string,string>}
+     */
+    private static function taxonomy_labels(array $tax, $name) {
+        $plural   = self::non_empty_string($tax, 'label', $name);
+        $singular = self::non_empty_string($tax, 'singular_label', $plural);
+        $labels   = array('name' => $plural, 'singular_name' => $singular);
+        $raw      = isset($tax['labels']) ? (array) $tax['labels'] : array();
+        foreach ($raw as $key => $label) {
+            if (is_string($key) && is_string($label) && '' !== $label) {
+                $labels[$key] = $label;
+            }
+        }
+        return array($plural, $labels);
+    }
+
+    /**
+     * Return a non-empty string value from an array, or a fallback.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Array key.
+     * @param string $fallback Default value.
+     * @return string
+     */
+    private static function non_empty_string(array $data, $key, $fallback) {
+        return isset($data[$key]) && '' !== (string) $data[$key] ? (string) $data[$key] : $fallback;
+    }
+
+    /**
+     * Return a string value from an array, or a fallback when unset.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Array key.
+     * @param string $fallback Default value.
+     * @return string
+     */
+    private static function string_setting(array $data, $key, $fallback) {
+        return isset($data[$key]) ? (string) $data[$key] : $fallback;
+    }
+
+    /**
+     * Return an integer value from an array, or a fallback when unset.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Array key.
+     * @param int    $fallback Default value.
+     * @return int
+     */
+    private static function int_setting(array $data, $key, $fallback) {
+        return isset($data[$key]) ? (int) $data[$key] : $fallback;
+    }
+
+    /**
+     * Normalize a legacy orderby setting to a supported Term List value.
+     *
+     * @param string $order Raw orderby value.
+     * @return string
+     */
+    private static function valid_order($order) {
+        return in_array($order, array('count', 'random'), true) ? $order : 'name';
+    }
+
+    /**
+     * Extract register_taxonomy() default_term from TaxoPress settings.
+     *
+     * @param array $tax Saved taxonomy.
+     * @return array{name:string,slug:string}|null
+     */
+    private static function taxonomy_default_term(array $tax) {
+        if (empty($tax['default_term'])) {
+            return null;
+        }
+        $parts = array_filter(array_map('trim', explode(',', (string) $tax['default_term'])));
+        if (!$parts) {
+            return null;
+        }
+        // register_taxonomy() takes one default term.
+        $first = reset($parts);
+        return array('name' => $first, 'slug' => sanitize_title($first));
     }
 
     /**
@@ -351,31 +418,122 @@ final class SEOProStack_Term_Legacy {
      * @return string
      */
     public static function taxopress_render($type, array $config, array $extra = array()) {
-        $c     = $config;
-        $title = '';
-        if (empty($c['hide_title']) && isset($c['title']) && '' !== trim(wp_strip_all_tags((string) $c['title']))) {
-            $tag   = isset($c['title_header']) && preg_match('/^h[1-6]$/', (string) $c['title_header']) ? $c['title_header'] : 'h4';
-            $title = '<' . $tag . ' class="wp-block-seoprostack-term-list__title">' . esc_html(wp_strip_all_tags((string) $c['title'])) . '</' . $tag . '>';
-        }
-
+        $title = self::taxopress_title($config);
         if ('related' === $type) {
-            $taxonomies = isset($c['taxonomy']) && '' !== (string) $c['taxonomy'] ? array_map('trim', explode(',', (string) $c['taxonomy'])) : array();
-            $format     = isset($c['format']) ? (string) $c['format'] : 'box';
-            $html       = SEOProStack_Term_Displays::render($extra + array(
-                'taxonomies' => $taxonomies,
-                'number'     => isset($c['number']) ? (int) $c['number'] : 5,
-                'layout'     => 'box' === $format ? 'grid' : 'list',
-                'columns'    => 4,
-                'titleHtml'  => str_replace('wp-block-seoprostack-term-list__title', 'wp-block-seoprostack-related-posts__title', $title),
-            ), false);
-            if ('' === $html && !empty($c['nopoststext'])) {
-                $html = '<p class="wp-block-seoprostack-related-posts__empty">' . esc_html((string) $c['nopoststext']) . '</p>';
-            }
-            return $html;
+            return self::taxopress_render_related($config, $extra, $title);
         }
+        $attributes = self::taxopress_list_attributes($type, $config, $extra, $title);
+        $classes    = self::classes(isset($config['wrap_class']) ? $config['wrap_class'] : '');
+        SEOProStack_Term_List::enqueue_assets(false);
+        return SEOProStack_Term_List::render($attributes, $classes, false);
+    }
 
-        $format = isset($c['format']) ? (string) $c['format'] : 'flat';
-        $map    = array(
+    /**
+     * Build the heading HTML for a TaxoPress display.
+     *
+     * @param array $c TaxoPress settings.
+     * @return string
+     */
+    private static function taxopress_title(array $c) {
+        if (!empty($c['hide_title']) || !isset($c['title']) || '' === trim(wp_strip_all_tags((string) $c['title']), " \n\r\t\v\x00")) {
+            return '';
+        }
+        $tag = isset($c['title_header']) && preg_match('/^h[1-6]$/', (string) $c['title_header']) ? $c['title_header'] : 'h4';
+        return '<' . $tag . ' class="wp-block-seoprostack-term-list__title">' . esc_html(wp_strip_all_tags((string) $c['title'])) . '</' . $tag . '>';
+    }
+
+    /**
+     * Render a TaxoPress related posts display.
+     *
+     * @param array  $c     TaxoPress settings.
+     * @param array  $extra Extra attributes.
+     * @param string $title Heading HTML.
+     * @return string
+     */
+    private static function taxopress_render_related(array $c, array $extra, $title) {
+        $taxonomies = isset($c['taxonomy']) && '' !== (string) $c['taxonomy'] ? array_map('trim', explode(',', (string) $c['taxonomy'])) : array();
+        $format     = isset($c['format']) ? (string) $c['format'] : 'box';
+        $html       = SEOProStack_Term_Displays::render($extra + array(
+            'taxonomies' => $taxonomies,
+            'number'     => isset($c['number']) ? (int) $c['number'] : 5,
+            'layout'     => 'box' === $format ? 'grid' : 'list',
+            'columns'    => 4,
+            'titleHtml'  => str_replace('wp-block-seoprostack-term-list__title', 'wp-block-seoprostack-related-posts__title', $title),
+        ), false);
+        if ('' === $html && !empty($c['nopoststext'])) {
+            $html = '<p class="wp-block-seoprostack-related-posts__empty">' . esc_html((string) $c['nopoststext']) . '</p>';
+        }
+        return $html;
+    }
+
+    /**
+     * Map TaxoPress cloud/post display settings to Term List block attributes.
+     *
+     * @param string $type  cloud or post.
+     * @param array  $c     TaxoPress settings.
+     * @param array  $extra Extra attributes.
+     * @param string $title Heading HTML.
+     * @return array
+     */
+    private static function taxopress_list_attributes($type, array $c, array $extra, $title) {
+        $format  = self::string_setting($c, 'format', 'flat');
+        $scale   = self::taxopress_scale_divisor($c);
+        $is_post = 'post' === $type;
+
+        $attributes = $extra + array(
+            'taxonomy'     => self::non_empty_string($c, 'taxonomy', 'post_tag'),
+            'source'       => $is_post ? 'post' : 'all',
+            'layout'       => self::taxopress_layout($format, $type),
+            'pills'        => in_array($format, array('border', 'box'), true),
+            'orderBy'      => self::valid_order(self::string_setting($c, 'orderby', 'name')),
+            'number'       => self::taxopress_number($c),
+            'minCount'     => self::int_setting($c, 'min_usage', 0),
+            'smallest'     => self::scaled_size($c, 'smallest', $scale, 0.875),
+            'largest'      => self::scaled_size($c, 'largest', $scale, 1.75),
+            'showCount'    => 'table' === $format,
+            'showChildren' => 'parent/child' === $format || $is_post,
+            'showEmpty'    => false,
+            'title'        => $title,
+            'prefix'       => self::taxopress_post_text($c, $is_post, 'before'),
+            'emptyText'    => self::taxopress_post_text($c, $is_post, 'notagtext'),
+        );
+        return self::apply_term_filters($attributes, $c, !$is_post);
+    }
+
+    /**
+     * Resolve the item limit from TaxoPress max/number settings.
+     *
+     * @param array $c TaxoPress settings.
+     * @return int
+     */
+    private static function taxopress_number(array $c) {
+        if (isset($c['max'])) {
+            return (int) $c['max'];
+        }
+        return self::int_setting($c, 'number', 0);
+    }
+
+    /**
+     * Return a post-display-only TaxoPress text setting.
+     *
+     * @param array  $c       TaxoPress settings.
+     * @param bool   $is_post Whether this is a post terms display.
+     * @param string $key     Setting key.
+     * @return string
+     */
+    private static function taxopress_post_text(array $c, $is_post, $key) {
+        return $is_post ? self::string_setting($c, $key, '') : '';
+    }
+
+    /**
+     * Map TaxoPress format name to a Term List layout.
+     *
+     * @param string $format TaxoPress format setting.
+     * @param string $type   Display type (cloud or post).
+     * @return string
+     */
+    private static function taxopress_layout($format, $type) {
+        $map = array(
             'list'         => 'list',
             'ol'           => 'list',
             'table'        => 'list',
@@ -384,38 +542,53 @@ final class SEOProStack_Term_Legacy {
             'box'          => 'cloud',
             'comma'        => 'inline',
         );
-        $layout = isset($map[$format]) ? $map[$format] : ('post' === $type ? 'inline' : 'cloud');
+        if (isset($map[$format])) {
+            return $map[$format];
+        }
+        return 'post' === $type ? 'inline' : 'cloud';
+    }
+
+    /**
+     * Resolve the font-size divisor per em for a TaxoPress unit setting.
+     *
+     * @param array $c TaxoPress settings.
+     * @return int
+     */
+    private static function taxopress_scale_divisor(array $c) {
         $unit   = isset($c['unit']) ? (string) $c['unit'] : 'pt';
         $per_em = array('pt' => 12, 'px' => 16, 'em' => 1, '%' => 100);
-        $per_em = isset($per_em[$unit]) ? $per_em[$unit] : 12;
-        $order  = isset($c['orderby']) ? (string) $c['orderby'] : 'name';
+        return isset($per_em[$unit]) ? $per_em[$unit] : 12;
+    }
 
-        $attributes = $extra + array(
-            'taxonomy'     => isset($c['taxonomy']) && '' !== (string) $c['taxonomy'] ? (string) $c['taxonomy'] : 'post_tag',
-            'source'       => 'post' === $type ? 'post' : 'all',
-            'layout'       => $layout,
-            'pills'        => in_array($format, array('border', 'box'), true),
-            'orderBy'      => in_array($order, array('count', 'random'), true) ? $order : 'name',
-            'number'       => isset($c['max']) ? (int) $c['max'] : (isset($c['number']) ? (int) $c['number'] : 0),
-            'minCount'     => isset($c['min_usage']) ? (int) $c['min_usage'] : 0,
-            'smallest'     => isset($c['smallest']) && is_numeric($c['smallest']) ? (float) $c['smallest'] / $per_em : 0.875,
-            'largest'      => isset($c['largest']) && is_numeric($c['largest']) ? (float) $c['largest'] / $per_em : 1.75,
-            'showCount'    => 'table' === $format,
-            'showChildren' => 'parent/child' === $format || 'post' === $type,
-            'showEmpty'    => false,
-            'title'        => $title,
-            'prefix'       => 'post' === $type && isset($c['before']) ? (string) $c['before'] : '',
-            'emptyText'    => 'post' === $type && isset($c['notagtext']) ? (string) $c['notagtext'] : '',
-        );
-        if ('post' !== $type && !empty($c['include_terms']) && (!isset($c['term_selection_mode']) || 'custom' === $c['term_selection_mode'])) {
-            $attributes['include'] = self::term_ids($c['include_terms'], $attributes['taxonomy']);
+    /**
+     * Convert a numeric font-size setting to ems.
+     *
+     * @param array  $settings Settings array.
+     * @param string $key      Setting key.
+     * @param int    $divisor  Units per em.
+     * @param float  $fallback Default size in ems.
+     * @return float
+     */
+    private static function scaled_size(array $settings, $key, $divisor, $fallback) {
+        return isset($settings[$key]) && is_numeric($settings[$key]) ? (float) $settings[$key] / $divisor : $fallback;
+    }
+
+    /**
+     * Add include/exclude term IDs from legacy settings to block attributes.
+     *
+     * @param array $attributes    Block attributes.
+     * @param array $settings      Legacy settings.
+     * @param bool  $allow_include Whether include_terms applies.
+     * @return array
+     */
+    private static function apply_term_filters(array $attributes, array $settings, $allow_include) {
+        if ($allow_include && !empty($settings['include_terms']) && (!isset($settings['term_selection_mode']) || 'custom' === $settings['term_selection_mode'])) {
+            $attributes['include'] = self::term_ids($settings['include_terms'], $attributes['taxonomy']);
         }
-        if (!empty($c['exclude_terms'])) {
-            $attributes['exclude'] = self::term_ids($c['exclude_terms'], $attributes['taxonomy']); // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams -- Term list block attribute (terms), not a post query.
+        if (!empty($settings['exclude_terms'])) {
+            $attributes['exclude'] = self::term_ids($settings['exclude_terms'], $attributes['taxonomy']); // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams -- Term list block attribute (terms), not a post query.
         }
-        $classes = self::classes(isset($c['wrap_class']) ? $c['wrap_class'] : '');
-        SEOProStack_Term_List::enqueue_assets(false);
-        return SEOProStack_Term_List::render($attributes, $classes, false);
+        return $attributes;
     }
 
     /**
@@ -460,30 +633,41 @@ final class SEOProStack_Term_Legacy {
      * @return string
      */
     public static function tag_groups_display($display, array $atts) {
-        $taxonomies = isset($atts['taxonomy']) && '' !== trim((string) $atts['taxonomy'])
-            ? array_map('trim', explode(',', (string) $atts['taxonomy']))
-            : (array) get_option('tag_group_taxonomy', array('post_tag'));
-        $taxonomy   = sanitize_key((string) reset($taxonomies));
-        $groups     = isset($atts['include']) && '' !== trim((string) $atts['include']) ? array_values(array_filter(array_map('intval', explode(',', (string) $atts['include'])))) : array();
-        $order      = isset($atts['orderby']) ? strtolower((string) $atts['orderby']) : 'name';
-        $post_id    = isset($atts['tags_post_id']) ? (int) $atts['tags_post_id'] : -1;
-        $unassigned = !empty($atts['show_not_assigned']) && !in_array((string) $atts['show_not_assigned'], array('0', 'false'), true);
-        $hide_empty = !isset($atts['hide_empty']) || !in_array((string) $atts['hide_empty'], array('0', 'false', ''), true);
+        $attributes = self::tag_groups_attributes($display, $atts);
+        $classes    = self::classes(isset($atts['div_class']) ? $atts['div_class'] : '');
+        SEOProStack_Term_List::enqueue_assets(SEOProStack_Term_List::needs_script($attributes));
+        return SEOProStack_Term_List::render($attributes, $classes, false);
+    }
 
-        $layouts = array('tabs' => 'cloud', 'accordion' => 'cloud', 'headings' => 'cloud', 'index' => 'index', 'list' => 'list', 'cloud' => 'cloud');
+    /**
+     * Map Tag Groups shortcode/block attributes to Term List block attributes.
+     *
+     * @param string $display Display style.
+     * @param array  $atts    Tag Groups attributes.
+     * @return array
+     */
+    private static function tag_groups_attributes($display, array $atts) {
+        $taxonomy   = self::tag_groups_taxonomy($atts);
+        $groups     = self::tag_groups_ids($atts);
+        $order      = self::valid_order(strtolower(self::string_setting($atts, 'orderby', 'name')));
+        $post_id    = self::int_setting($atts, 'tags_post_id', -1);
+        $unassigned = self::tag_groups_bool($atts, 'show_not_assigned', false);
+        $hide_empty = self::tag_groups_bool($atts, 'hide_empty', true);
+
+        $layouts    = array('tabs' => 'cloud', 'accordion' => 'cloud', 'headings' => 'cloud', 'index' => 'index', 'list' => 'list', 'cloud' => 'cloud');
         $attributes = array(
-            'taxonomy'       => '' !== $taxonomy ? $taxonomy : 'post_tag',
+            'taxonomy'       => $taxonomy,
             'source'         => $post_id >= 0 ? 'post' : 'all',
             'layout'         => $layouts[$display],
             'groupBy'        => in_array($display, array('tabs', 'accordion', 'headings', 'list'), true) ? 'tag-groups' : 'none',
             'groupStyle'     => in_array($display, array('tabs', 'accordion'), true) ? $display : 'headings',
             'groups'         => $groups,
             'showUnassigned' => $unassigned,
-            'orderBy'        => in_array($order, array('count', 'random'), true) ? $order : 'name',
-            'number'         => isset($atts['amount']) ? max(0, (int) $atts['amount']) : 0,
-            'minCount'       => isset($atts['threshold']) ? max(0, (int) $atts['threshold']) : 0,
-            'smallest'       => isset($atts['smallest']) && is_numeric($atts['smallest']) ? (float) $atts['smallest'] / 16 : 0.75,
-            'largest'        => isset($atts['largest']) && is_numeric($atts['largest']) ? (float) $atts['largest'] / 16 : 1.375,
+            'orderBy'        => $order,
+            'number'         => max(0, self::int_setting($atts, 'amount', 0)),
+            'minCount'       => max(0, self::int_setting($atts, 'threshold', 0)),
+            'smallest'       => self::scaled_size($atts, 'smallest', 16, 0.75),
+            'largest'        => self::scaled_size($atts, 'largest', 16, 1.375),
             'showCount'      => 'list' === $display && !empty($atts['show_tag_count']),
             'showChildren'   => true,
             'showEmpty'      => !$hide_empty,
@@ -491,15 +675,49 @@ final class SEOProStack_Term_Legacy {
         if ($post_id > 0) {
             $attributes['postId'] = $post_id;
         }
-        if (!empty($atts['include_terms'])) {
-            $attributes['include'] = self::term_ids($atts['include_terms'], $attributes['taxonomy']);
+        return self::apply_term_filters($attributes, $atts, true);
+    }
+
+    /**
+     * Parse a Tag Groups boolean-like attribute.
+     *
+     * @param array  $atts          Tag Groups attributes.
+     * @param string $key           Attribute key.
+     * @param bool   $default_value Fallback when unset or empty.
+     * @return bool
+     */
+    private static function tag_groups_bool(array $atts, $key, $default_value) {
+        if (!isset($atts[$key]) || '' === (string) $atts[$key]) {
+            return $default_value;
         }
-        if (!empty($atts['exclude_terms'])) {
-            $attributes['exclude'] = self::term_ids($atts['exclude_terms'], $attributes['taxonomy']); // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams -- Term list block attribute (terms), not a post query.
+        return !in_array((string) $atts[$key], array('0', 'false'), true);
+    }
+
+    /**
+     * Resolve the taxonomy for a Tag Groups display.
+     *
+     * @param array $atts Tag Groups attributes.
+     * @return string
+     */
+    private static function tag_groups_taxonomy(array $atts) {
+        $taxonomies = isset($atts['taxonomy']) && '' !== trim((string) $atts['taxonomy'], " \n\r\t\v\x00")
+            ? array_map('trim', explode(',', (string) $atts['taxonomy']))
+            : (array) get_option('tag_group_taxonomy', array('post_tag'));
+        $taxonomy   = sanitize_key((string) reset($taxonomies));
+        return '' !== $taxonomy ? $taxonomy : 'post_tag';
+    }
+
+    /**
+     * Parse Tag Groups include IDs.
+     *
+     * @param array $atts Tag Groups attributes.
+     * @return int[]
+     */
+    private static function tag_groups_ids(array $atts) {
+        if (!isset($atts['include']) || '' === trim((string) $atts['include'], " \n\r\t\v\x00")) {
+            return array();
         }
-        $classes = self::classes(isset($atts['div_class']) ? $atts['div_class'] : '');
-        SEOProStack_Term_List::enqueue_assets(SEOProStack_Term_List::needs_script($attributes));
-        return SEOProStack_Term_List::render($attributes, $classes, false);
+        return array_values(array_filter(array_map('intval', explode(',', (string) $atts['include']))));
     }
 
     /**

@@ -143,7 +143,7 @@ final class SEOProStack_Link_Index {
      * @return string
      */
     public static function address($href, $base) {
-        $href = trim(html_entity_decode($href, ENT_QUOTES, 'UTF-8'));
+        $href = trim(html_entity_decode($href, ENT_QUOTES, 'UTF-8'), " \n\r\t\v\x00");
         if ('' === $href || '#' === substr($href, 0, 1) || strlen($href) > 2048) {
             return '';
         }
@@ -310,7 +310,8 @@ final class SEOProStack_Link_Index {
     /** @param int $post_id Source. */
     public static function scan($post_id) {
         global $wpdb;
-        if (self::SCHEMA !== get_option(self::VERSION)) {
+        $post_id = (int) $post_id;
+        if ($post_id < 1 || self::SCHEMA !== get_option(self::VERSION)) {
             return;
         }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our derived fallback index must match the saved post.

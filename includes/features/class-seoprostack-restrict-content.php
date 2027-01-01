@@ -136,7 +136,7 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
         $options = self::import_setting($options, self::KEY, true);
         $cc      = get_option('content_control_settings', null);
         if (is_array($cc) && !empty($cc['defaultDenialMessage']) && is_string($cc['defaultDenialMessage'])) {
-            $message = trim(wp_strip_all_tags($cc['defaultDenialMessage']));
+            $message = trim(wp_strip_all_tags($cc['defaultDenialMessage']), " \n\r\t\v\x00");
             if ('' !== $message) {
                 $options = self::import_setting($options, 'restrict_content_message', $message);
             }
@@ -450,9 +450,9 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
         if ($rule && 'out' === $rule['show'] && self::logged_in()) {
             return __('This content is for visitors who are not logged in.', 'seoprostack');
         }
-        $message = trim($custom);
+        $message = trim($custom, " \n\r\t\v\x00");
         if ('' === $message) {
-            $message = trim((string) SEOProStack_Settings::get('restrict_content_message'));
+            $message = trim((string) SEOProStack_Settings::get('restrict_content_message'), " \n\r\t\v\x00");
         }
         return '' !== $message ? $message : self::default_message();
     }
@@ -466,7 +466,7 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
      */
     private static function message_html($post, $excerpt = true) {
         $html = '';
-        if ($excerpt && '' !== trim($post->post_excerpt)) {
+        if ($excerpt && '' !== trim($post->post_excerpt, " \n\r\t\v\x00")) {
             $html .= '<p class="sps-restricted__excerpt">' . esc_html(wp_strip_all_tags($post->post_excerpt)) . '</p>';
         }
         return '<div class="sps-restricted">' . $html . self::notice_html(self::message_text($post->ID), (string) get_permalink($post)) . '</div>';
@@ -505,7 +505,7 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
         $teaser = substr($post->post_content, 0, (int) $match[0][1]);
         // The More block's opening comment, left open by the cut.
         $teaser = (string) preg_replace('/<!--\s+wp:more\b[^>]*-->\s*$/', '', $teaser);
-        return '' !== trim($teaser) ? $teaser : null;
+        return '' !== trim($teaser, " \n\r\t\v\x00") ? $teaser : null;
     }
 
     /**
@@ -539,12 +539,12 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
      */
     public static function filter_excerpt($excerpt, $post = null) {
         $post = get_post($post);
-        if (!$post instanceof WP_Post || self::can_see($post->ID) || '' !== trim($post->post_excerpt)) {
+        if (!$post instanceof WP_Post || self::can_see($post->ID) || '' !== trim($post->post_excerpt, " \n\r\t\v\x00")) {
             return $excerpt;
         }
         $teaser = self::teaser($post);
         if (null !== $teaser) {
-            $text = trim(wp_strip_all_tags(strip_shortcodes(excerpt_remove_blocks($teaser))));
+            $text = trim(wp_strip_all_tags(strip_shortcodes(excerpt_remove_blocks($teaser))), " \n\r\t\v\x00");
             if ('' !== $text) {
                 $length = (int) apply_filters('excerpt_length', 55); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own filter, as wp_trim_excerpt() reads it.
                 return wp_trim_words($text, $length, '') . ' ' . self::message_text($post->ID);
@@ -1390,7 +1390,9 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
             return;
         }
         if (null === $rule) {
-            delete_post_meta($post_id, self::META);
+            if ($post_id > 0) {
+                delete_post_meta($post_id, self::META);
+            }
             return;
         }
         update_post_meta($post_id, self::META, $rule);
@@ -1448,7 +1450,9 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
             return;
         }
         if (null === $rule || 'everyone' === $rule['show']) {
-            delete_term_meta($term_id, self::META);
+            if ($term_id > 0) {
+                delete_term_meta($term_id, self::META);
+            }
             self::list_term((int) $term_id, false);
             return;
         }
@@ -1593,51 +1597,155 @@ class SEOProStack_Restrict_Content extends SEOProStack_Feature {
         $names        = $restrictions ? self::cc_rule_names() : array();
 
         foreach ($restrictions as $restriction) {
-            $title    = '' !== trim($restriction->post_title) ? $restriction->post_title : '#' . $restriction->ID;
-            $settings = get_post_meta((int) $restriction->ID, 'restriction_settings', true);
-            $rule     = is_array($settings) ? self::cc_user_rule(
-                isset($settings['userStatus']) ? $settings['userStatus'] : '',
-                isset($settings['roleMatch']) ? $settings['roleMatch'] : 'any',
-                isset($settings['userRoles']) ? $settings['userRoles'] : array()
-            ) : null;
-            $query    = is_array($settings) && isset($settings['conditions']) && is_array($settings['conditions']) ? $settings['conditions'] : array();
-            $items    = isset($query['items']) && is_array($query['items']) ? $query['items'] : array();
-            $operator = isset($query['logicalOperator']) ? $query['logicalOperator'] : 'and';
-            // Each condition must restrict on its own: one condition, or any of several.
-            if (!$rule || !$items || (count($items) > 1 && 'or' !== $operator)) {
-                $result['skipped'][] = $title;
-                continue;
-            }
-            $partial = false;
-            foreach ($items as $item) {
-                $name = is_array($item) && isset($item['name']) && is_string($item['name']) ? $item['name'] : '';
-                if ('' === $name || !isset($names[$name]) || !empty($item['notOperand']) || (isset($item['type']) && 'rule' !== $item['type'])) {
-                    $partial = true;
-                    continue;
-                }
-                list($kind, $type) = $names[$name];
-                foreach (self::cc_ids(isset($item['options']) ? $item['options'] : array()) as $id) {
-                    if ('post' === $kind) {
-                        if (get_post_type($id) === $type && '' === get_post_meta($id, self::META, true)) {
-                            update_post_meta($id, self::META, $rule);
-                            $result['posts']++;
-                        }
-                        continue;
-                    }
-                    $term = get_term($id, $type);
-                    if ($term instanceof WP_Term && '' === get_term_meta($id, self::META, true)) {
-                        update_term_meta($id, self::META, $rule);
-                        self::list_term($id, true);
-                        $result['terms']++;
-                    }
-                }
-            }
-            if ($partial) {
-                $result['skipped'][] = $title;
-            }
+            self::import_cc_restriction($restriction, $names, $result);
         }
         update_option(self::IMPORT_OPTION, $result, false);
         return $result;
+    }
+
+    /**
+     * Import one Content Control restriction post.
+     *
+     * @param stdClass                                   $restriction Row with ID and post_title.
+     * @param array<string,array{0:string,1:string}>     $names       Supported condition names.
+     * @param array{posts:int,terms:int,skipped:string[]} $result     Import totals (by reference).
+     */
+    private static function import_cc_restriction($restriction, array $names, array &$result) {
+        $raw_title = (string) $restriction->post_title;
+        $title     = '' !== trim($raw_title, " \n\r\t\v\x00") ? $raw_title : '#' . $restriction->ID;
+        $settings = get_post_meta((int) $restriction->ID, 'restriction_settings', true);
+        $parsed   = self::parse_cc_restriction($settings);
+        if (!$parsed) {
+            $result['skipped'][] = $title;
+            return;
+        }
+        $partial = false;
+        foreach ($parsed['items'] as $item) {
+            if (!self::import_cc_item($item, $names, $parsed['rule'], $result)) {
+                $partial = true;
+            }
+        }
+        if ($partial) {
+            $result['skipped'][] = $title;
+        }
+    }
+
+    /**
+     * Extract a compatible rule and condition items from restriction settings.
+     *
+     * @param mixed $settings Stored restriction_settings meta value.
+     * @return array{rule:array,items:array}|null
+     */
+    private static function parse_cc_restriction($settings) {
+        if (!is_array($settings)) {
+            return null;
+        }
+        $rule = self::cc_user_rule(
+            self::cc_setting($settings, 'userStatus', ''),
+            self::cc_setting($settings, 'roleMatch', 'any'),
+            self::cc_setting($settings, 'userRoles', array())
+        );
+        $query    = self::cc_array_key($settings, 'conditions');
+        $items    = self::cc_array_key($query, 'items');
+        $operator = self::cc_setting($query, 'logicalOperator', 'and');
+        // Each condition must restrict on its own: one condition, or any of several.
+        if (!$rule || !$items || (count($items) > 1 && 'or' !== $operator)) {
+            return null;
+        }
+        return array('rule' => $rule, 'items' => $items);
+    }
+
+    /**
+     * Read a key from a Content Control array with a fallback.
+     *
+     * @param array  $data     Source array.
+     * @param string $key      Key name.
+     * @param mixed  $fallback Default when unset.
+     * @return mixed
+     */
+    private static function cc_setting(array $data, $key, $fallback) {
+        return isset($data[$key]) ? $data[$key] : $fallback;
+    }
+
+    /**
+     * Read an array value from a Content Control settings array.
+     *
+     * @param array  $data Source array.
+     * @param string $key  Key name.
+     * @return array
+     */
+    private static function cc_array_key(array $data, $key) {
+        return isset($data[$key]) && is_array($data[$key]) ? $data[$key] : array();
+    }
+
+    /**
+     * Import one condition item from a Content Control restriction.
+     *
+     * @param mixed                                      $item   Condition item.
+     * @param array<string,array{0:string,1:string}>     $names  Supported condition names.
+     * @param array                                      $rule   Converted rule.
+     * @param array{posts:int,terms:int,skipped:string[]} $result Import totals (by reference).
+     * @return bool False when the item could not be imported.
+     */
+    private static function import_cc_item($item, array $names, array $rule, array &$result) {
+        if (!is_array($item)) {
+            return false;
+        }
+        $name = self::cc_item_name($item, $names);
+        if ('' === $name) {
+            return false;
+        }
+        list($kind, $type) = $names[$name];
+        foreach (self::cc_ids(self::cc_setting($item, 'options', array())) as $id) {
+            self::import_cc_target($kind, $type, $id, $rule, $result);
+        }
+        return true;
+    }
+
+    /**
+     * Validate a Content Control condition item and return its supported name.
+     *
+     * @param array                                  $item  Condition item.
+     * @param array<string,array{0:string,1:string}> $names Supported condition names.
+     * @return string Empty string when unsupported.
+     */
+    private static function cc_item_name(array $item, array $names) {
+        if (!isset($item['name']) || !is_string($item['name'])) {
+            return '';
+        }
+        $name = $item['name'];
+        if (!isset($names[$name]) || !empty($item['notOperand'])) {
+            return '';
+        }
+        if (isset($item['type']) && 'rule' !== $item['type']) {
+            return '';
+        }
+        return $name;
+    }
+
+    /**
+     * Apply an imported rule to a single post or term if it has none yet.
+     *
+     * @param string                                     $kind   post or term.
+     * @param string                                     $type   Post type or taxonomy.
+     * @param int                                        $id     Object ID.
+     * @param array                                      $rule   Converted rule.
+     * @param array{posts:int,terms:int,skipped:string[]} $result Import totals (by reference).
+     */
+    private static function import_cc_target($kind, $type, $id, array $rule, array &$result) {
+        if ('post' === $kind) {
+            if (get_post_type($id) === $type && '' === get_post_meta($id, self::META, true)) {
+                update_post_meta($id, self::META, $rule);
+                $result['posts']++;
+            }
+            return;
+        }
+        $term = get_term($id, $type);
+        if ($term instanceof WP_Term && '' === get_term_meta($id, self::META, true)) {
+            update_term_meta($id, self::META, $rule);
+            self::list_term($id, true);
+            $result['terms']++;
+        }
     }
 
     /**

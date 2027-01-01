@@ -395,27 +395,7 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
             return $new_id;
         }
 
-        if (isset($copy['taxonomies'])) {
-            self::copy_terms($post, $new_id);
-        }
-        if (isset($copy['format']) && post_type_supports($post->post_type, 'post-formats')) {
-            $format = get_post_format($post);
-            if ($format) {
-                set_post_format($new_id, $format);
-            }
-        }
-        if (isset($copy['meta'])) {
-            self::copy_meta($post->ID, $new_id);
-        }
-        if (isset($copy['thumbnail']) && has_post_thumbnail($post)) {
-            set_post_thumbnail($new_id, (int) get_post_thumbnail_id($post));
-        }
-        if (isset($copy['template'])) {
-            $template = get_post_meta($post->ID, '_wp_page_template', true);
-            if ($template) {
-                update_post_meta($new_id, '_wp_page_template', $template);
-            }
-        }
+        self::copy_parts($post, $new_id, $copy);
 
         update_post_meta($new_id, self::ORIGINAL_META, $post->ID);
 
@@ -428,6 +408,60 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
         do_action('seoprostack_post_duplicated', $new_id, $post);
 
         return $new_id;
+    }
+
+    /**
+     * Copy selected extra parts (taxonomies, format, meta, thumbnail, template).
+     *
+     * @param WP_Post $post   Original post.
+     * @param int     $new_id New post ID.
+     * @param array   $copy   Flipped list of part keys to copy.
+     */
+    private static function copy_parts(WP_Post $post, $new_id, array $copy) {
+        if (isset($copy['taxonomies'])) {
+            self::copy_terms($post, $new_id);
+        }
+        if (isset($copy['format'])) {
+            self::copy_post_format($post, $new_id);
+        }
+        if (isset($copy['meta'])) {
+            self::copy_meta($post->ID, $new_id);
+        }
+        if (isset($copy['thumbnail']) && has_post_thumbnail($post)) {
+            set_post_thumbnail($new_id, (int) get_post_thumbnail_id($post));
+        }
+        if (isset($copy['template'])) {
+            self::copy_page_template($post->ID, $new_id);
+        }
+    }
+
+    /**
+     * Copy the post format when the post type supports formats.
+     *
+     * @param WP_Post $post   Original post.
+     * @param int     $new_id New post ID.
+     */
+    private static function copy_post_format(WP_Post $post, $new_id) {
+        if (!post_type_supports($post->post_type, 'post-formats')) {
+            return;
+        }
+        $format = get_post_format($post);
+        if ($format) {
+            set_post_format($new_id, $format);
+        }
+    }
+
+    /**
+     * Copy the page template meta when set.
+     *
+     * @param int $source_id Original post ID.
+     * @param int $new_id    New post ID.
+     */
+    private static function copy_page_template($source_id, $new_id) {
+        $template = get_post_meta($source_id, '_wp_page_template', true);
+        if ($template) {
+            update_post_meta($new_id, '_wp_page_template', $template);
+        }
     }
 
     /**
@@ -487,6 +521,9 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
      * @param bool $replace Replace the target's values for each copied key.
      */
     public static function copy_meta($from, $to, $replace = false) {
+        if ($to < 1) {
+            return;
+        }
         $skip = self::skipped_meta();
         foreach ((array) get_post_meta($from) as $key => $values) {
             if (in_array($key, $skip, true)) {
@@ -496,7 +533,7 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
                 delete_post_meta($to, $key);
             }
             foreach ((array) $values as $value) {
-                add_post_meta($to, $key, wp_slash(maybe_unserialize($value)));
+                add_post_meta($to, $key, wp_slash(is_string($value) ? maybe_unserialize($value) : $value));
             }
         }
     }

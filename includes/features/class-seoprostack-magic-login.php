@@ -351,7 +351,7 @@ class SEOProStack_Magic_Login extends SEOProStack_Feature {
         }
 
         $login = isset($_POST['user_login']) ? sanitize_text_field(wp_unslash($_POST['user_login'])) : '';
-        if ('' === trim($login)) {
+        if ('' === trim($login, " \n\r\t\v\x00")) {
             self::render_request_form(new WP_Error('seoprostack_empty', __('Please enter a username or email address.', 'seoprostack')));
             return;
         }
@@ -485,7 +485,9 @@ class SEOProStack_Magic_Login extends SEOProStack_Feature {
         }
 
         $pending = get_user_meta($user->ID, self::META, true);
-        delete_user_meta($user->ID, self::META); // Single use.
+        if ($user->ID > 0) {
+            delete_user_meta($user->ID, self::META); // Single use.
+        }
 
         $remember = (bool) SEOProStack_Settings::get('magic_login_remember');
         wp_set_current_user($user->ID);
@@ -538,7 +540,7 @@ class SEOProStack_Magic_Login extends SEOProStack_Feature {
     private static function verify($user, $token) {
         $invalid = new WP_Error('seoprostack_invalid', __('This login link is invalid or has already been used.', 'seoprostack'));
 
-        if (!$user instanceof WP_User || '' === $token || !self::user_allowed($user)) {
+        if (!$user instanceof WP_User || $user->ID < 1 || '' === $token || !self::user_allowed($user)) {
             return $invalid;
         }
 
