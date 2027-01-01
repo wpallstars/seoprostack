@@ -1,7 +1,7 @@
 {
   "schema": "aidevops.repo-metrics.v1",
   "schema_version": 1,
-  "generated_at": "2026-12-28T12:59:42Z",
+  "generated_at": "2027-01-01T22:14:14Z",
   "tool": {
     "name": "aidevops repo-metrics",
     "version": "1.0.0"
@@ -12,9 +12,9 @@
   },
   "summary": {
     "source_files": 1066,
-    "code": 172848,
-    "comments": 59529,
-    "blanks": 15330,
+    "code": 173424,
+    "comments": 60442,
+    "blanks": 15440,
     "languages": 10,
     "dependencies": 14
   },
@@ -22,10 +22,10 @@
     {
       "name": "PHP",
       "files": 368,
-      "code": 94996,
-      "comments": 53312,
-      "blanks": 9204,
-      "percentage": 54.96,
+      "code": 95572,
+      "comments": 54225,
+      "blanks": 9314,
+      "percentage": 55.11,
       "color": "#4F5D95"
     },
     {
@@ -34,7 +34,7 @@
       "code": 33419,
       "comments": 0,
       "blanks": 0,
-      "percentage": 19.33,
+      "percentage": 19.27,
       "color": "#292929"
     },
     {
@@ -43,7 +43,7 @@
       "code": 13605,
       "comments": 2228,
       "blanks": 928,
-      "percentage": 7.87,
+      "percentage": 7.84,
       "color": "#f1e05a"
     },
     {
@@ -52,7 +52,7 @@
       "code": 10949,
       "comments": 1508,
       "blanks": 2637,
-      "percentage": 6.33,
+      "percentage": 6.31,
       "color": "#563d7c"
     },
     {
@@ -61,7 +61,7 @@
       "code": 9114,
       "comments": 2215,
       "blanks": 694,
-      "percentage": 5.27,
+      "percentage": 5.26,
       "color": "#89e051"
     },
     {
@@ -70,7 +70,7 @@
       "code": 7096,
       "comments": 0,
       "blanks": 1745,
-      "percentage": 4.11,
+      "percentage": 4.09,
       "color": "#083fa1"
     },
     {
@@ -79,7 +79,7 @@
       "code": 2796,
       "comments": 73,
       "blanks": 15,
-      "percentage": 1.62,
+      "percentage": 1.61,
       "color": "#6e7781"
     },
     {
@@ -88,7 +88,7 @@
       "code": 789,
       "comments": 183,
       "blanks": 92,
-      "percentage": 0.46,
+      "percentage": 0.45,
       "color": "#cb171e"
     },
     {
