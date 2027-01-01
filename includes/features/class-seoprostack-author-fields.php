@@ -190,7 +190,7 @@ class SEOProStack_Author_Fields extends SEOProStack_Feature {
         if ($user_id < 1) {
             return;
         }
-        $value = 'occupation' === $key ? sanitize_text_field($raw) : esc_url_raw(trim($raw));
+        $value = 'occupation' === $key ? sanitize_text_field($raw) : esc_url_raw(trim($raw, " \n\r\t\v\x00"));
         if ('' === $value) {
             delete_user_meta($user_id, $key);
             return;

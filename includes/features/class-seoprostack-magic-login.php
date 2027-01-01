@@ -351,7 +351,7 @@ class SEOProStack_Magic_Login extends SEOProStack_Feature {
         }
 
         $login = isset($_POST['user_login']) ? sanitize_text_field(wp_unslash($_POST['user_login'])) : '';
-        if ('' === trim($login)) {
+        if ('' === trim($login, " \n\r\t\v\x00")) {
             self::render_request_form(new WP_Error('seoprostack_empty', __('Please enter a username or email address.', 'seoprostack')));
             return;
         }

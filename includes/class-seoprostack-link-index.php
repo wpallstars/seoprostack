@@ -143,7 +143,7 @@ final class SEOProStack_Link_Index {
      * @return string
      */
     public static function address($href, $base) {
-        $href = trim(html_entity_decode($href, ENT_QUOTES, 'UTF-8'));
+        $href = trim(html_entity_decode($href, ENT_QUOTES, 'UTF-8'), " \n\r\t\v\x00");
         if ('' === $href || '#' === substr($href, 0, 1) || strlen($href) > 2048) {
             return '';
         }

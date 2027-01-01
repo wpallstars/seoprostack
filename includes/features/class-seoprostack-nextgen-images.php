@@ -217,31 +217,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             }
         }
 
-        $quality = self::compressx_option('compressx_quality');
-        if (is_array($quality) && !empty($quality['quality'])) {
-            // CompressX's levels: WebP and AVIF quality.
-            $levels = array(
-                'lossless'    => array(99, 80),
-                'lossy_minus' => array(90, 75),
-                'lossy'       => array(80, 60),
-                'lossy_plus'  => array(70, 50),
-                'lossy_super' => array(60, 40),
-            );
-            $webp = 0;
-            $avif = 0;
-            if ('custom' === $quality['quality']) {
-                $webp = isset($quality['quality_webp']) ? (int) $quality['quality_webp'] : 0;
-                $avif = isset($quality['quality_avif']) ? (int) $quality['quality_avif'] : 0;
-            } elseif (isset($levels[$quality['quality']])) {
-                list($webp, $avif) = $levels[$quality['quality']];
-            }
-            if ($webp > 0) {
-                $options = self::import_setting($options, 'nextgen_webp_quality', $webp);
-            }
-            if ($avif > 0) {
-                $options = self::import_setting($options, 'nextgen_avif_quality', $avif);
-            }
-        }
+        $options = self::import_compressx_quality($options);
 
         $general = self::compressx_option('compressx_general_settings');
         if (is_array($general)) {
@@ -250,6 +226,42 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
                 $options = self::import_setting($options, 'nextgen_png', empty($general['exclude_png']) || empty($general['exclude_png_webp']));
             }
             $options = self::import_setting($options, 'nextgen_private', empty($general['disable_cache_control']));
+        }
+        return $options;
+    }
+
+    /**
+     * Import CompressX quality level settings into nextgen options.
+     *
+     * @param array $options Stored settings.
+     * @return array
+     */
+    private static function import_compressx_quality(array $options) {
+        $quality = self::compressx_option('compressx_quality');
+        if (!is_array($quality) || empty($quality['quality'])) {
+            return $options;
+        }
+        // CompressX's levels: WebP and AVIF quality.
+        $levels = array(
+            'lossless'    => array(99, 80),
+            'lossy_minus' => array(90, 75),
+            'lossy'       => array(80, 60),
+            'lossy_plus'  => array(70, 50),
+            'lossy_super' => array(60, 40),
+        );
+        $webp = 0;
+        $avif = 0;
+        if ('custom' === $quality['quality']) {
+            $webp = isset($quality['quality_webp']) ? (int) $quality['quality_webp'] : 0;
+            $avif = isset($quality['quality_avif']) ? (int) $quality['quality_avif'] : 0;
+        } elseif (isset($levels[$quality['quality']])) {
+            list($webp, $avif) = $levels[$quality['quality']];
+        }
+        if ($webp > 0) {
+            $options = self::import_setting($options, 'nextgen_webp_quality', $webp);
+        }
+        if ($avif > 0) {
+            $options = self::import_setting($options, 'nextgen_avif_quality', $avif);
         }
         return $options;
     }
@@ -507,19 +519,9 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             return new WP_Error('nextgen_not_image', __('Not a picture that gets WebP or AVIF copies.', 'seoprostack'));
         }
 
-        $dir      = dirname($file);
-        $record   = array('files' => array(), 'sources' => array(), 'quality' => array());
-        // Formats whose copies were made with other quality settings: made
-        // again. Copies from before quality was kept (0.10.1 and earlier)
-        // were made at WordPress's default quality, whatever the setting
-        // said, so they are made again too.
-        $redo = array();
-        foreach (array_keys(self::formats()) as $format) {
-            $record['quality'][$format] = self::quality_key($format);
-            $redo[$format]              = !empty($previous['files']) && (isset($previous['quality'])
-                ? isset($previous['quality'][$format]) && $previous['quality'][$format] !== $record['quality'][$format]
-                : true);
-        }
+        $dir    = dirname($file);
+        $record = array('files' => array(), 'sources' => array(), 'quality' => array());
+        $redo   = self::redo_formats($previous, $record);
         // WebP first: a file's AVIF copy is kept only when it is smaller than
         // its WebP copy, as browsers that accept AVIF get it whenever it is
         // there (GH#1536).
@@ -528,32 +530,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             $formats = array('webp' => $formats['webp']) + $formats;
         }
         $names = self::file_names($file, wp_get_attachment_metadata($attachment_id));
-        foreach ($names as $name) {
-            $path = $dir . '/' . $name;
-            $type = wp_check_filetype($name);
-            if (!is_file($path) || !in_array($type['type'], $types, true) || self::is_animated($path, $type['type'])) {
-                continue;
-            }
-            $bytes = (int) filesize($path);
-            $record['sources'][$name] = $bytes;
-            // Unchanged file whose copy was not smaller last time: not again.
-            $same = !$force && isset($previous['sources'][$name]) && $previous['sources'][$name] === $bytes;
-            foreach ($formats as $format => $mime) {
-                if ($mime === $type['type']) {
-                    continue;
-                }
-                $made = (int) ($record['files'][$name]['webp'] ?? 0);
-                $webp = 'avif' === $format && isset($formats['webp']) ? self::webp_bytes($path, $made) : 0;
-                // An AVIF copy left out for its WebP copy is tried again when
-                // that changes or is no longer made.
-                $retry = 'avif' === $format && $made !== (int) ($previous['files'][$name]['webp'] ?? 0);
-                if ($same && !$redo[$format] && !$retry && isset($previous['files'][$name][$format]) && 0 === $previous['files'][$name][$format] && !is_file($path . '.' . $format)) {
-                    $record['files'][$name][$format] = 0;
-                    continue;
-                }
-                $record['files'][$name][$format] = self::convert_file($path, $format, $force || $redo[$format], $webp);
-            }
-        }
+        self::convert_attachment_files($dir, $names, $types, $formats, $previous, $redo, $force, $record);
         if (!self::unchanged($attachment_id, $generation, $file, $names)) {
             // A record of older sizes would hide the newer ones' copies from
             // Media in cloud storage, which uploads only listed copies: they
@@ -577,6 +554,88 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             SEOProStack_Media_Storage::heal_late_copies($attachment_id);
         }
         return $record;
+    }
+
+    /**
+     * Record current quality keys and return which formats need reconversion.
+     *
+     * Formats whose copies were made with other quality settings are made
+     * again; copies from before quality was kept (0.10.1 and earlier) were made
+     * at WordPress's default quality and are made again too.
+     *
+     * @param array $previous Previous conversion record.
+     * @param array $record   New conversion record (by reference).
+     * @return array<string,bool>
+     */
+    private static function redo_formats(array $previous, array &$record) {
+        $redo = array();
+        foreach (array_keys(self::formats()) as $format) {
+            $record['quality'][$format] = self::quality_key($format);
+            $changed                    = isset($previous['quality'])
+                ? isset($previous['quality'][$format]) && $previous['quality'][$format] !== $record['quality'][$format]
+                : true;
+            $redo[$format]              = !empty($previous['files']) && $changed;
+        }
+        return $redo;
+    }
+
+    /**
+     * Convert each eligible file of an attachment into the configured formats.
+     *
+     * @param string              $dir      Attachment directory.
+     * @param string[]            $names    File basenames.
+     * @param string[]            $types    Supported source MIME types.
+     * @param array<string,string> $formats Target format => MIME map.
+     * @param array               $previous Previous conversion record.
+     * @param array<string,bool>  $redo     Formats requiring reconversion.
+     * @param bool                $force    Force reconversion.
+     * @param array               $record   New conversion record (by reference).
+     */
+    private static function convert_attachment_files($dir, array $names, array $types, array $formats, array $previous, array $redo, $force, array &$record) {
+        foreach ($names as $name) {
+            $path = $dir . '/' . $name;
+            $type = wp_check_filetype($name);
+            if (!is_file($path) || !in_array($type['type'], $types, true) || self::is_animated($path, $type['type'])) {
+                continue;
+            }
+            $bytes                    = (int) filesize($path);
+            $record['sources'][$name] = $bytes;
+            // Unchanged file whose copy was not smaller last time: not again.
+            $same = !$force && isset($previous['sources'][$name]) && $previous['sources'][$name] === $bytes;
+            self::convert_file_formats($path, $name, (string) $type['type'], $formats, $previous, $redo, $same, $force, $record);
+        }
+    }
+
+    /**
+     * Convert one source file into each enabled next-gen format.
+     *
+     * @param string              $path      Full path to source file.
+     * @param string              $name      File basename.
+     * @param string              $mime_type Source file MIME type.
+     * @param array<string,string> $formats  Target format => MIME map.
+     * @param array               $previous  Previous conversion record.
+     * @param array<string,bool>  $redo      Formats requiring reconversion.
+     * @param bool                $same      Whether the source file size is unchanged.
+     * @param bool                $force     Force reconversion.
+     * @param array               $record    New conversion record (by reference).
+     */
+    private static function convert_file_formats($path, $name, $mime_type, array $formats, array $previous, array $redo, $same, $force, array &$record) {
+        foreach ($formats as $format => $mime) {
+            if ($mime === $mime_type) {
+                continue;
+            }
+            $made = (int) ($record['files'][$name]['webp'] ?? 0);
+            $webp = 'avif' === $format && isset($formats['webp']) ? self::webp_bytes($path, $made) : 0;
+            // An AVIF copy left out for its WebP copy is tried again when
+            // that changes or is no longer made.
+            $retry         = 'avif' === $format && $made !== (int) ($previous['files'][$name]['webp'] ?? 0);
+            $prev_not_tiny = isset($previous['files'][$name][$format]) && 0 === $previous['files'][$name][$format];
+            if ($same && !$redo[$format] && !$retry && $prev_not_tiny && !is_file($path . '.' . $format)) {
+                $record['files'][$name][$format] = 0;
+                continue;
+            }
+            $record['files'][$name][$format] = self::convert_file($path, $format, $force || $redo[$format], $webp);
+        }
     }
 
     /**
@@ -627,14 +686,33 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             if (!in_array($type['type'], $types, true) || !is_file($path)) {
                 continue;
             }
-            foreach ($formats as $format => $mime) {
-                $copy = $path . '.' . $format;
-                // Only what a conversion lists: not an animated picture's file
-                // (never converted) nor a Media Library item of its own.
-                if ($mime === $type['type'] || isset($listed[$name][$format]) || !is_file($copy) || filemtime($copy) < filemtime($path) || self::is_animated($path, $type['type']) || self::is_attachment_file($copy)) {
-                    continue;
-                }
+            if (self::has_unlisted_copy($path, $name, (string) $type['type'], $formats, $listed)) {
                 return !is_wp_error(self::convert_attachment($attachment_id));
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a source file has an up-to-date next-gen copy not listed in meta.
+     *
+     * @param string              $path      Full path to source file.
+     * @param string              $name      File basename.
+     * @param string              $mime_type Source file MIME type.
+     * @param array<string,string> $formats  Enabled format => MIME map.
+     * @param array               $listed    Recorded files map from meta.
+     * @return bool
+     */
+    private static function has_unlisted_copy($path, $name, $mime_type, array $formats, array $listed) {
+        foreach ($formats as $format => $mime) {
+            $copy = $path . '.' . $format;
+            // Only what a conversion lists: not an animated picture's file
+            // (never converted) nor a Media Library item of its own.
+            if ($mime === $mime_type || isset($listed[$name][$format]) || !is_file($copy) || filemtime($copy) < filemtime($path)) {
+                continue;
+            }
+            if (!self::is_animated($path, $mime_type) && !self::is_attachment_file($copy)) {
+                return true;
             }
         }
         return false;
@@ -1853,7 +1931,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
         }
         // Double-quoted, single-quoted or bare: the last group that matched.
         $value = (string) end($m);
-        return trim(html_entity_decode($value, ENT_QUOTES, 'UTF-8'));
+        return trim(html_entity_decode($value, ENT_QUOTES, 'UTF-8'), " \n\r\t\v\x00");
     }
 
     /**
@@ -2554,8 +2632,22 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
      */
     private static function cleanup_temp($dry) {
         $result = array('files' => 0, 'bytes' => 0);
-        $roots  = array();
-        $sites  = is_multisite() ? get_sites(array('fields' => 'ids', 'number' => 0)) : array(get_current_blog_id());
+        $seen   = array();
+        $cutoff = time() - HOUR_IN_SECONDS;
+        foreach (self::upload_roots() as $root) {
+            self::cleanup_temp_in_root($root, $cutoff, $dry, $seen, $result);
+        }
+        return $result;
+    }
+
+    /**
+     * Unique real upload root directories across all sites.
+     *
+     * @return string[]
+     */
+    private static function upload_roots() {
+        $roots = array();
+        $sites = is_multisite() ? get_sites(array('fields' => 'ids', 'number' => 0)) : array(get_current_blog_id());
         foreach ($sites as $site) {
             if (is_multisite()) {
                 switch_to_blog((int) $site);
@@ -2569,36 +2661,44 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
                 $roots[$base] = true;
             }
         }
-        $seen   = array();
-        $cutoff = time() - HOUR_IN_SECONDS;
-        foreach (array_keys($roots) as $root) {
-            try {
-                $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
-                foreach ($files as $file) {
-                    if ($file->isLink() || !$file->isFile() || !preg_match('/\.sps-tmp[A-Za-z0-9]{6}\.[a-z0-9]+$/', $file->getFilename())) {
-                        continue;
-                    }
-                    $name = $file->getPathname();
-                    if (isset($seen[$name]) || $file->getMTime() > $cutoff) {
-                        continue;
-                    }
-                    $seen[$name] = true;
-                    $bytes       = (int) $file->getSize();
-                    if (!$dry) {
-                        wp_delete_file_from_directory($name, $root);
-                        clearstatcache(true, $name);
-                        if (file_exists($name)) {
-                            continue;
-                        }
-                    }
-                    $result['files']++;
-                    $result['bytes'] += $bytes;
+        return array_keys($roots);
+    }
+
+    /**
+     * Count or delete stale temporary conversion files under one upload root.
+     *
+     * @param string                    $root   Upload directory root.
+     * @param int                       $cutoff Unix timestamp cutoff.
+     * @param bool                      $dry    Count without deleting.
+     * @param array                     $seen   Already processed paths (by reference).
+     * @param array{files:int,bytes:int} $result Running totals (by reference).
+     */
+    private static function cleanup_temp_in_root($root, $cutoff, $dry, array &$seen, array &$result) {
+        try {
+            $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            foreach ($files as $file) {
+                if ($file->isLink() || !$file->isFile() || !preg_match('/\.sps-tmp[A-Za-z0-9]{6}\.[a-z0-9]+$/', $file->getFilename())) {
+                    continue;
                 }
-            } catch (UnexpectedValueException $error) {
-                continue;
+                $name = $file->getPathname();
+                if (isset($seen[$name]) || $file->getMTime() > $cutoff) {
+                    continue;
+                }
+                $seen[$name] = true;
+                $bytes       = (int) $file->getSize();
+                if (!$dry) {
+                    wp_delete_file_from_directory($name, $root);
+                    clearstatcache(true, $name);
+                    if (file_exists($name)) {
+                        continue;
+                    }
+                }
+                $result['files']++;
+                $result['bytes'] += $bytes;
             }
+        } catch (UnexpectedValueException $error) {
+            return;
         }
-        return $result;
     }
 
     /**
@@ -2736,21 +2836,32 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             echo '<p>' . esc_html(sprintf(__('CompressX leftovers: %1$s files (%2$s). After conversion finishes on every site and CompressX is deactivated, remove them with WP-CLI: wp seoprostack convert-images --cleanup-compressx. Adopted copies are kept.', 'seoprostack'), number_format_i18n($leftovers['files']), size_format($leftovers['bytes'], 1))) . '</p>';
         }
 
+        self::panel_delivery_status();
+        echo '</div>';
+    }
+
+    /**
+     * Render how converted copies are delivered (picture mode, Nginx, or .htaccess).
+     */
+    private static function panel_delivery_status() {
         $state  = (array) get_site_option(self::RULES, array());
         $status = isset($state['status']) ? $state['status'] : '';
         $sites  = isset($state['sites']) && is_array($state['sites']) ? $state['sites'] : array();
         if (self::picture_mode()) {
             self::picture_panel($status, $sites);
-            echo '</div>';
             return;
         }
         if (!self::covered()) {
             echo '<p>' . esc_html__('This site’s uploads folder is outside the main uploads folder, so browsers are sent the originals.', 'seoprostack') . '</p>';
-        } elseif (self::is_nginx() || 'nginx' === $status) {
+            return;
+        }
+        if (self::is_nginx() || 'nginx' === $status) {
             echo '<p>' . esc_html__('Nginx does not read .htaccess files. So browsers get the copies, add these lines to the site’s Nginx configuration and reload Nginx:', 'seoprostack') . '</p>';
             echo '<pre class="sps-code">' . esc_html(self::nginx_rules()) . '</pre>';
-        } elseif ('written' === $status) {
-            $check = self::check_rules(isset($state['sites']) && is_array($state['sites']) ? $state['sites'] : array());
+            return;
+        }
+        if ('written' === $status) {
+            $check = self::check_rules($sites);
             if ('original' === $check) {
                 echo '<p>' . esc_html__('The rules are in the uploads folder’s .htaccess file, but a test request for a converted picture got the original, so browsers are sent the originals.', 'seoprostack') . ' ' . esc_html(self::retry_advice('mod_rewrite and mod_headers')) . '</p>';
             } elseif ('copy' === $check) {
@@ -2758,12 +2869,11 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             } else {
                 echo '<p>' . esc_html__('Browsers get the copies through rules in the uploads folder’s .htaccess file.', 'seoprostack') . '</p>';
             }
-        } else {
-            $sites = isset($state['sites']) && is_array($state['sites']) ? $state['sites'] : array(get_current_blog_id() => self::site_rules());
-            echo '<p>' . esc_html__('The uploads folder’s .htaccess file could not be changed. So browsers get the copies, add these lines to it:', 'seoprostack') . '</p>';
-            echo '<pre class="sps-code">' . esc_html('# BEGIN ' . self::MARKER . "\n" . implode("\n", self::rules_for($sites)) . "\n# END " . self::MARKER) . '</pre>';
+            return;
         }
-        echo '</div>';
+        $fallback_sites = $sites ? $sites : array(get_current_blog_id() => self::site_rules());
+        echo '<p>' . esc_html__('The uploads folder’s .htaccess file could not be changed. So browsers get the copies, add these lines to it:', 'seoprostack') . '</p>';
+        echo '<pre class="sps-code">' . esc_html('# BEGIN ' . self::MARKER . "\n" . implode("\n", self::rules_for($fallback_sites)) . "\n# END " . self::MARKER) . '</pre>';
     }
 
     /**
@@ -2962,27 +3072,7 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
             return;
         }
         if (isset($assoc['cleanup-compressx'])) {
-            if (isset($assoc['force'])) {
-                WP_CLI::error('Run conversion with --force separately before cleanup.');
-            }
-            if (isset($assoc['dry-run'])) {
-                $size = self::compressx_leftovers();
-                if (is_wp_error($size)) {
-                    WP_CLI::error($size->get_error_message());
-                    return;
-                }
-                $blocker = self::compressx_cleanup_blocker('check');
-                if ('' !== $blocker) {
-                    WP_CLI::warning('The cleanup would stop: ' . $blocker);
-                }
-                WP_CLI::success(sprintf('CompressX leftovers: %d files (%s). Nothing changed.', $size['files'], size_format($size['bytes'], 1)));
-                return;
-            }
-            $result = self::cleanup_compressx();
-            if (is_wp_error($result)) {
-                WP_CLI::error($result->get_error_message());
-            }
-            WP_CLI::success('CompressX leftovers removed. Adopted WebP and AVIF copies were kept.');
+            self::cli_cleanup_compressx($assoc);
             return;
         }
         if (!self::formats()) {
@@ -3003,28 +3093,69 @@ class SEOProStack_Nextgen_Images extends SEOProStack_Feature {
         // tried once a run, so the loop ends; a later run tries them again.
         $passed = array();
         while ($ids = array_diff(self::waiting(50 + count($passed)), $passed)) {
-            foreach ($ids as $id) {
-                $record = self::convert_attachment($id, $force);
-                if (is_wp_error($record)) {
-                    // A skipped picture is marked done and does not come back.
-                    if ('nextgen_not_image' !== $record->get_error_code()) {
-                        $passed[] = $id;
-                    }
-                    if ('nextgen_changed' === $record->get_error_code()) {
-                        WP_CLI::warning(sprintf('%d: %s', $id, $record->get_error_message()));
-                    }
-                    continue;
-                }
-                $counts['converted']++;
-                foreach ($record['files'] as $name => $formats) {
-                    if (in_array(-1, $formats, true)) {
-                        $counts['failed']++;
-                        WP_CLI::warning(sprintf('%d: a copy of %s could not be made.', $id, $name));
-                    }
-                }
-            }
+            self::cli_convert_batch($ids, $force, $passed, $counts);
             wp_cache_flush_runtime();
         }
         WP_CLI::success(sprintf('%d pictures converted; %d copies could not be made.', $counts['converted'], $counts['failed']));
+    }
+
+    /**
+     * Handle WP-CLI --cleanup-compressx mode.
+     *
+     * @param array $assoc CLI options.
+     */
+    private static function cli_cleanup_compressx(array $assoc) {
+        if (isset($assoc['force'])) {
+            WP_CLI::error('Run conversion with --force separately before cleanup.');
+        }
+        if (isset($assoc['dry-run'])) {
+            $size = self::compressx_leftovers();
+            if (is_wp_error($size)) {
+                WP_CLI::error($size->get_error_message());
+                return;
+            }
+            $blocker = self::compressx_cleanup_blocker('check');
+            if ('' !== $blocker) {
+                WP_CLI::warning('The cleanup would stop: ' . $blocker);
+            }
+            WP_CLI::success(sprintf('CompressX leftovers: %d files (%s). Nothing changed.', $size['files'], size_format($size['bytes'], 1)));
+            return;
+        }
+        $result = self::cleanup_compressx();
+        if (is_wp_error($result)) {
+            WP_CLI::error($result->get_error_message());
+        }
+        WP_CLI::success('CompressX leftovers removed. Adopted WebP and AVIF copies were kept.');
+    }
+
+    /**
+     * Convert one batch of attachment IDs for WP-CLI and update counters.
+     *
+     * @param int[]                              $ids    Attachment IDs.
+     * @param bool                               $force  Force reconversion.
+     * @param int[]                              $passed Skipped/errored IDs (by reference).
+     * @param array{converted:int,failed:int}    $counts Running totals (by reference).
+     */
+    private static function cli_convert_batch(array $ids, $force, array &$passed, array &$counts) {
+        foreach ($ids as $id) {
+            $record = self::convert_attachment($id, $force);
+            if (is_wp_error($record)) {
+                // A skipped picture is marked done and does not come back.
+                if ('nextgen_not_image' !== $record->get_error_code()) {
+                    $passed[] = $id;
+                }
+                if ('nextgen_changed' === $record->get_error_code()) {
+                    WP_CLI::warning(sprintf('%d: %s', $id, $record->get_error_message()));
+                }
+                continue;
+            }
+            $counts['converted']++;
+            foreach ($record['files'] as $name => $formats) {
+                if (in_array(-1, $formats, true)) {
+                    $counts['failed']++;
+                    WP_CLI::warning(sprintf('%d: a copy of %s could not be made.', $id, $name));
+                }
+            }
+        }
     }
 }

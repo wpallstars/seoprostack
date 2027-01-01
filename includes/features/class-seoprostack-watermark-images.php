@@ -296,19 +296,7 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      * @return array
      */
     public static function migrate(array $options, $from_version) {
-        global $wpdb;
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-off import; the post type is not registered while Easy Watermark is inactive.
-        $rows = $wpdb->get_col("SELECT post_content FROM {$wpdb->posts} WHERE post_type = 'watermark' AND post_status = 'publish' ORDER BY ID");
-        $chosen = null;
-        foreach ((array) $rows as $content) {
-            $params = json_decode((string) $content, true);
-            if (!is_array($params) || !isset($params['type']) || 'image' !== $params['type'] || empty($params['attachment_id'])) {
-                continue;
-            }
-            if (null === $chosen || (!empty($params['auto_add']) && empty($chosen['auto_add']))) {
-                $chosen = $params;
-            }
-        }
+        $chosen = self::find_easy_watermark_image();
         if (null === $chosen) {
             return $options;
         }
@@ -335,6 +323,28 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             $options = self::import_setting($options, 'watermark_images_keep', (bool) $settings['backup']['backup']);
         }
         return $options;
+    }
+
+    /**
+     * Find the preferred Easy Watermark image watermark post, if any.
+     *
+     * @return array|null
+     */
+    private static function find_easy_watermark_image() {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-off import; the post type is not registered while Easy Watermark is inactive.
+        $rows   = $wpdb->get_col("SELECT post_content FROM {$wpdb->posts} WHERE post_type = 'watermark' AND post_status = 'publish' ORDER BY ID");
+        $chosen = null;
+        foreach ((array) $rows as $content) {
+            $params = json_decode((string) $content, true);
+            if (!is_array($params) || !isset($params['type']) || 'image' !== $params['type'] || empty($params['attachment_id'])) {
+                continue;
+            }
+            if (null === $chosen || (!empty($params['auto_add']) && empty($chosen['auto_add']))) {
+                $chosen = $params;
+            }
+        }
+        return $chosen;
     }
 
     /**
@@ -680,31 +690,44 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if (!wp_mkdir_p($dir)) {
             return new WP_Error('watermark_crop', __('A clean copy for cropping could not be made.', 'seoprostack'));
         }
-        $copy   = $dir . '/' . wp_basename($file);
-        $size   = wp_getimagesize($file);
-        $editor = $size ? wp_get_image_editor($backup) : null;
-        if ($editor && !is_wp_error($editor)) {
-            // The kept original may be the one WordPress kept before scaling
-            // or rotating the attached file: make it the attached file's size.
-            $rotated = $editor->maybe_exif_rotate();
-            $now     = $editor->get_size();
-            $same    = (int) $now['width'] === (int) $size[0] && (int) $now['height'] === (int) $size[1];
-            if ($same && true !== $rotated) {
-                // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled.
-                $done = @copy($backup, $copy);
-            } else {
-                $resized = $same ? true : $editor->resize((int) $size[0], (int) $size[1], true);
-                $done    = !is_wp_error($resized) && !is_wp_error($editor->save($copy));
+        $copy = $dir . '/' . wp_basename($file);
+        if (self::write_crop_copy($file, $backup, $copy)) {
+            if (class_exists('SEOProStack_Media_Storage')) {
+                SEOProStack_Media_Storage::finish_original($record);
             }
-            if ($done && is_file($copy)) {
-                if (class_exists('SEOProStack_Media_Storage')) {
-                    SEOProStack_Media_Storage::finish_original($record);
-                }
-                return $copy;
-            }
+            return $copy;
         }
         self::crop_cleanup($dir);
         return new WP_Error('watermark_crop', __('A clean copy for cropping could not be made.', 'seoprostack'));
+    }
+
+    /**
+     * Copy or resize the kept original to match the attached file's dimensions.
+     *
+     * @param string $file   Attached file path.
+     * @param string $backup Kept original path.
+     * @param string $copy   Destination path in temp dir.
+     * @return bool
+     */
+    private static function write_crop_copy($file, $backup, $copy) {
+        $size   = wp_getimagesize($file);
+        $editor = $size ? wp_get_image_editor($backup) : null;
+        if (!$editor || is_wp_error($editor)) {
+            return false;
+        }
+        // The kept original may be the one WordPress kept before scaling
+        // or rotating the attached file: make it the attached file's size.
+        $rotated = $editor->maybe_exif_rotate();
+        $now     = $editor->get_size();
+        $same    = (int) $now['width'] === (int) $size[0] && (int) $now['height'] === (int) $size[1];
+        if ($same && true !== $rotated) {
+            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled.
+            $done = @copy($backup, $copy);
+        } else {
+            $resized = $same ? true : $editor->resize((int) $size[0], (int) $size[1], true);
+            $done    = !is_wp_error($resized) && !is_wp_error($editor->save($copy));
+        }
+        return $done && is_file($copy);
     }
 
     /**
@@ -834,22 +857,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      * @return array|WP_Error id, width, height, files => [[path, width, height]].
      */
     public static function mark($restore = true) {
-        $which = (string) SEOProStack_Settings::get('watermark_images_mark');
-        if ('logo' === $which) {
-            $id = (int) get_theme_mod('custom_logo');
-            if (!$id) {
-                $id = (int) get_option('site_logo');
-            }
-            $none = __('This site has no logo. Add one in the theme settings, or choose another watermark.', 'seoprostack');
-        } elseif ('image' === $which) {
-            $id   = (int) SEOProStack_Settings::get('watermark_images_image');
-            $none = __('Choose a picture for the watermark.', 'seoprostack');
-        } else {
-            $id   = (int) get_option('site_icon');
-            $none = __('This site has no site icon. Add one, or choose another watermark.', 'seoprostack');
-        }
-        if ($id <= 0) {
-            return new WP_Error('watermark_none', $none);
+        $id = self::resolve_mark_id();
+        if (is_wp_error($id)) {
+            return $id;
         }
         // The mark is read from its files, which Media in cloud storage may have removed.
         $restored = $restore && class_exists('SEOProStack_Media_Storage') ? SEOProStack_Media_Storage::ensure_local($id) : true;
@@ -869,6 +879,38 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             return new WP_Error('watermark_type', __('The watermark must be a PNG, JPEG, GIF, WebP or AVIF picture.', 'seoprostack'));
         }
 
+        return self::mark_descriptor($id, $file);
+    }
+
+    /**
+     * Resolve the configured watermark attachment ID.
+     *
+     * @return int|WP_Error
+     */
+    private static function resolve_mark_id() {
+        $which = (string) SEOProStack_Settings::get('watermark_images_mark');
+        if ('logo' === $which) {
+            $id   = (int) get_theme_mod('custom_logo');
+            $id   = $id ? $id : (int) get_option('site_logo');
+            $none = __('This site has no logo. Add one in the theme settings, or choose another watermark.', 'seoprostack');
+        } elseif ('image' === $which) {
+            $id   = (int) SEOProStack_Settings::get('watermark_images_image');
+            $none = __('Choose a picture for the watermark.', 'seoprostack');
+        } else {
+            $id   = (int) get_option('site_icon');
+            $none = __('This site has no site icon. Add one, or choose another watermark.', 'seoprostack');
+        }
+        return $id > 0 ? $id : new WP_Error('watermark_none', $none);
+    }
+
+    /**
+     * Collect dimensions and available size files for the watermark attachment.
+     *
+     * @param int    $id   Attachment ID.
+     * @param string $file Attached file path.
+     * @return array|WP_Error
+     */
+    private static function mark_descriptor($id, $file) {
         $meta = wp_get_attachment_metadata($id);
         $meta = is_array($meta) ? $meta : array();
         if (empty($meta['width']) || empty($meta['height'])) {
@@ -1247,18 +1289,58 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if (self::products_left() && self::product_picture($attachment_id)) {
             return new WP_Error('watermark_product', __('It is a product picture, and “Leave product pictures unmarked” is on.', 'seoprostack'));
         }
+        $stored = self::ensure_local_for_check($attachment_id, $read_file);
+        if (is_wp_error($stored)) {
+            return $stored;
+        }
+        $reason = self::unmarkable_file_reason($attachment_id, $stored, $read_file);
+        if ($reason) {
+            return $reason;
+        }
+        /**
+         * Whether a picture may be marked.
+         *
+         * @param bool $mark          Return false to leave it alone.
+         * @param int  $attachment_id Attachment ID.
+         */
+        if (!apply_filters('seoprostack_watermark_attachment', true, $attachment_id)) {
+            return new WP_Error('watermark_filtered', __('Left alone by a filter.', 'seoprostack'));
+        }
+        return null;
+    }
+
+    /**
+     * Restore a cloud-offloaded attachment locally when file inspection is needed.
+     *
+     * @param int  $attachment_id Attachment ID.
+     * @param bool $read_file     Whether local file access is required.
+     * @return bool|WP_Error True if the file remains offloaded, false if local.
+     */
+    private static function ensure_local_for_check($attachment_id, $read_file) {
         // Media in cloud storage may have removed the local files: bring
         // them back to mark them; a Media Library row only lists them.
-        $stored        = class_exists('SEOProStack_Media_Storage') && SEOProStack_Media_Storage::removed($attachment_id);
+        $stored = class_exists('SEOProStack_Media_Storage') && SEOProStack_Media_Storage::removed($attachment_id);
         if ($stored && $read_file) {
             $restored = SEOProStack_Media_Storage::ensure_local($attachment_id);
             if (is_wp_error($restored)) {
                 return $restored;
             }
-            $stored = false;
+            return false;
         }
-        $file          = get_attached_file($attachment_id);
-        $mime          = get_post_mime_type($attachment_id);
+        return $stored;
+    }
+
+    /**
+     * Check file, MIME type, site-image, Easy Watermark and animation rules.
+     *
+     * @param int  $attachment_id Attachment ID.
+     * @param bool $stored        Whether the file is currently offloaded.
+     * @param bool $read_file     Whether to inspect file contents for animation.
+     * @return WP_Error|null
+     */
+    private static function unmarkable_file_reason($attachment_id, $stored, $read_file) {
+        $file = get_attached_file($attachment_id);
+        $mime = get_post_mime_type($attachment_id);
         if (!$file || (!$stored && !is_file($file)) || !in_array($mime, self::TYPES, true)) {
             return new WP_Error('watermark_not_image', __('Not a picture that can be marked.', 'seoprostack'));
         }
@@ -1277,15 +1359,6 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         }
         if ($read_file && self::is_animated($file, $mime)) {
             return new WP_Error('watermark_animated', __('Animated pictures are not marked.', 'seoprostack'));
-        }
-        /**
-         * Whether a picture may be marked.
-         *
-         * @param bool $mark          Return false to leave it alone.
-         * @param int  $attachment_id Attachment ID.
-         */
-        if (!apply_filters('seoprostack_watermark_attachment', true, $attachment_id)) {
-            return new WP_Error('watermark_filtered', __('Left alone by a filter.', 'seoprostack'));
         }
         return null;
     }
@@ -1322,11 +1395,52 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      */
     private static function mark_locked($attachment_id, array $metadata) {
         $attachment_id = (int) $attachment_id;
-        $busy          = self::claimed_elsewhere($attachment_id);
+        $precheck      = self::mark_locked_precheck($attachment_id);
+        if (is_wp_error($precheck)) {
+            return $precheck;
+        }
+        list($mark, $signature) = $precheck;
+        wp_raise_memory_limit('image');
+
+        $file    = (string) get_attached_file($attachment_id); // unmarkable() checked that it is a file.
+        $dir     = dirname($file);
+        $record  = self::record($attachment_id);
+        $first   = !$record;
+        $refresh = !empty($record['remark_pending']);
+        if ($refresh) {
+            $record['files'] = array();
+        }
+        if ($first) {
+            $record = self::init_mark_record($file, $dir, $metadata);
+            if (is_wp_error($record)) {
+                return $record;
+            }
+        }
+
+        list($errors, $marked) = self::mark_attachment_files($file, $dir, $metadata, $mark, $record);
+        if (!isset($record['files'][wp_basename($file)])) {
+            return self::handle_unmarked_main($attachment_id, $record, $first, $refresh, $errors);
+        }
+        self::save_mark_record($attachment_id, $file, $record, $signature, $first, $refresh, $errors);
+        if ($marked) {
+            $metadata = self::sync_marked_filesizes($file, $record, $metadata);
+        }
+        do_action('seoprostack_media_files_changed', $attachment_id);
+        return $errors ? $errors[0] : $metadata;
+    }
+
+    /**
+     * Validate claim, markability, watermark image and signature before marking.
+     *
+     * @param int $attachment_id Attachment ID.
+     * @return array{0:array,1:string}|WP_Error
+     */
+    private static function mark_locked_precheck($attachment_id) {
+        $busy = self::claimed_elsewhere($attachment_id);
         if ($busy) {
             return $busy;
         }
-        $why_not       = self::unmarkable($attachment_id);
+        $why_not = self::unmarkable($attachment_id);
         if ($why_not) {
             return $why_not;
         }
@@ -1335,33 +1449,43 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             return $mark;
         }
         $signature = self::mark_signature($mark);
-        if (is_wp_error($signature)) {
-            return $signature;
-        }
-        wp_raise_memory_limit('image');
+        return is_wp_error($signature) ? $signature : array($mark, $signature);
+    }
 
-        $file   = (string) get_attached_file($attachment_id); // unmarkable() checked that it is a file.
-        $dir    = dirname($file);
-        $record = self::record($attachment_id);
-        $first  = !$record;
-        $refresh = !empty($record['remark_pending']);
-        if ($refresh) {
-            $record['files'] = array();
-        }
-        if ($first) {
-            $source = !empty($metadata['original_image']) && is_file($dir . '/' . wp_basename($metadata['original_image']))
-                ? wp_basename($metadata['original_image'])
-                : wp_basename($file);
-            $record = array('files' => array(), 'source' => $source, 'backup' => '');
-            if (SEOProStack_Settings::get('watermark_images_keep')) {
-                $backup = self::keep_original($dir . '/' . $source);
-                if (is_wp_error($backup)) {
-                    return $backup;
-                }
-                $record['backup'] = $backup;
+    /**
+     * Initialize a new watermark record and back up the original if configured.
+     *
+     * @param string $file     Attached file path.
+     * @param string $dir      Directory path.
+     * @param array  $metadata Attachment metadata.
+     * @return array|WP_Error
+     */
+    private static function init_mark_record($file, $dir, array $metadata) {
+        $source = !empty($metadata['original_image']) && is_file($dir . '/' . wp_basename($metadata['original_image']))
+            ? wp_basename($metadata['original_image'])
+            : wp_basename($file);
+        $record = array('files' => array(), 'source' => $source, 'backup' => '');
+        if (SEOProStack_Settings::get('watermark_images_keep')) {
+            $backup = self::keep_original($dir . '/' . $source);
+            if (is_wp_error($backup)) {
+                return $backup;
             }
+            $record['backup'] = $backup;
         }
+        return $record;
+    }
 
+    /**
+     * Stamp each unmarked size file of an attachment.
+     *
+     * @param string $file     Attached file path.
+     * @param string $dir      Directory path.
+     * @param array  $metadata Attachment metadata.
+     * @param array  $mark     mark().
+     * @param array  $record   Watermark record (by reference).
+     * @return array{0:WP_Error[],1:int}
+     */
+    private static function mark_attachment_files($file, $dir, array $metadata, array $mark, array &$record) {
         $errors = array();
         $marked = 0;
         foreach (self::file_names($file, $metadata) as $name) {
@@ -1383,27 +1507,52 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
                 break;
             }
         }
+        return array($errors, $marked);
+    }
 
-        if (!isset($record['files'][wp_basename($file)])) {
-            // The main file is not marked (too small or failed): nothing is.
-            if ($first) {
-                self::delete_backup($record);
-            } elseif ($refresh && !$errors) {
-                // Retain ownership and the upload barrier when new settings
-                // cannot mark the restored picture. Never publish clean sizes
-                // or delete the only kept original merely because it is small.
-                $record['remark_pending'] = true;
-                update_post_meta($attachment_id, self::META, $record);
-                return new WP_Error('watermark_small', 'The restored picture is too small for this mark.');
-            }
-            return $errors ? $errors[0] : 'small';
+    /**
+     * Clean up or preserve recovery state when the main file was not marked.
+     *
+     * @param int        $attachment_id Attachment ID.
+     * @param array      $record        Watermark record.
+     * @param bool       $first         Whether this is the first mark.
+     * @param bool       $refresh       Whether this is a refresh run.
+     * @param WP_Error[] $errors        Marking errors.
+     * @return string|WP_Error
+     */
+    private static function handle_unmarked_main($attachment_id, array $record, $first, $refresh, array $errors) {
+        // The main file is not marked (too small or failed): nothing is.
+        if ($first) {
+            self::delete_backup($record);
+        } elseif ($refresh && !$errors) {
+            // Retain ownership and the upload barrier when new settings
+            // cannot mark the restored picture. Never publish clean sizes
+            // or delete the only kept original merely because it is small.
+            $record['remark_pending'] = true;
+            update_post_meta($attachment_id, self::META, $record);
+            return new WP_Error('watermark_small', 'The restored picture is too small for this mark.');
         }
+        return $errors ? $errors[0] : 'small';
+    }
+
+    /**
+     * Persist updated watermark metadata after marking.
+     *
+     * @param int        $attachment_id Attachment ID.
+     * @param string     $file          Attached file path.
+     * @param array      $record        Watermark record.
+     * @param string     $signature     Mark signature.
+     * @param bool       $first         Whether this is the first mark.
+     * @param bool       $refresh       Whether this is a refresh run.
+     * @param WP_Error[] $errors        Marking errors.
+     */
+    private static function save_mark_record($attachment_id, $file, array $record, $signature, $first, $refresh, array $errors) {
         unset($record['remark_pending'], $record['refresh_paths']);
         if ($errors) {
             unset($record['signature']);
             if ($refresh) {
                 $record['remark_pending'] = true;
-                $record['refresh_paths'] = array(_wp_relative_upload_path($file));
+                $record['refresh_paths']  = array(_wp_relative_upload_path($file));
             }
         } elseif ($first || $refresh) {
             // Merely observing already-marked files must not make an old mark
@@ -1412,21 +1561,27 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             $record['marked_at'] = time();
         }
         update_post_meta($attachment_id, self::META, $record);
+    }
 
-        // Sizes of the changed files, for the Media Library and WordPress.
-        if ($marked) {
-            clearstatcache();
-            if (isset($record['files'][wp_basename($file)])) {
-                $metadata['filesize'] = $record['files'][wp_basename($file)];
-            }
-            foreach (isset($metadata['sizes']) && is_array($metadata['sizes']) ? $metadata['sizes'] : array() as $size => $data) {
-                if (!empty($data['file']) && isset($record['files'][wp_basename($data['file'])])) {
-                    $metadata['sizes'][$size]['filesize'] = $record['files'][wp_basename($data['file'])];
-                }
+    /**
+     * Update filesize entries in attachment metadata after marking.
+     *
+     * @param string $file     Attached file path.
+     * @param array  $record   Watermark record.
+     * @param array  $metadata Attachment metadata.
+     * @return array
+     */
+    private static function sync_marked_filesizes($file, array $record, array $metadata) {
+        clearstatcache();
+        if (isset($record['files'][wp_basename($file)])) {
+            $metadata['filesize'] = $record['files'][wp_basename($file)];
+        }
+        foreach (isset($metadata['sizes']) && is_array($metadata['sizes']) ? $metadata['sizes'] : array() as $size => $data) {
+            if (!empty($data['file']) && isset($record['files'][wp_basename($data['file'])])) {
+                $metadata['sizes'][$size]['filesize'] = $record['files'][wp_basename($data['file'])];
             }
         }
-        do_action('seoprostack_media_files_changed', $attachment_id);
-        return $errors ? $errors[0] : $metadata;
+        return $metadata;
     }
 
     /**
@@ -1463,10 +1618,21 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if (is_wp_error($stamped)) {
             return $stamped;
         }
+        return self::save_marked_file($editor, $path, $mime);
+    }
 
+    /**
+     * Save a stamped editor image atomically over the target file path.
+     *
+     * @param WP_Image_Editor $editor Image editor.
+     * @param string          $path   Target file path.
+     * @param string          $mime   Expected MIME type.
+     * @return int|WP_Error Bytes of the saved file.
+     */
+    private static function save_marked_file($editor, $path, $mime) {
         // Unique, so a bulk action and a background batch do not write over
         // each other's file.
-        $temp  = $path . '.sps-tmp' . wp_generate_password(6, false) . '.' . strtolower(pathinfo($path, PATHINFO_EXTENSION)); // WordPress lowercases the saved extension.
+        $temp = $path . '.sps-tmp' . wp_generate_password(6, false) . '.' . strtolower(pathinfo($path, PATHINFO_EXTENSION)); // WordPress lowercases the saved extension.
         try {
             $saved = $editor->save($temp, $mime);
         } catch (\Throwable $error) {
@@ -1626,23 +1792,59 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if ($busy) {
             return $busy;
         }
-        $record        = self::record($attachment_id);
+        $record = self::record($attachment_id);
         if (!$record) {
             return 'unmarked';
         }
         if (!empty($record['original_delete_failed'])) {
-            if ($keep_original) {
-                return new WP_Error('watermark_original_delete', __('Retry the kept original’s failed deletion before marking this picture again.', 'seoprostack'));
-            }
-            $deleted = self::delete_backup($record);
-            if (is_wp_error($deleted)) {
-                return $deleted;
-            }
-            if ($attachment_id > 0) {
-                delete_post_meta($attachment_id, self::META);
-            }
-            return 'removed';
+            return self::retry_failed_original_delete($attachment_id, $record, $keep_original);
         }
+        $backup = self::prepare_remove_backup($attachment_id, $record, $keep_original);
+        if (is_wp_error($backup)) {
+            return $backup;
+        }
+        $file = get_attached_file($attachment_id);
+        if (!$file) { // record_current() found it; never restore into an empty folder path.
+            return new WP_Error('watermark_changed', __('This picture was edited or replaced after it was marked, so the kept original is out of date.', 'seoprostack'));
+        }
+        $restored = self::restore_original_files($attachment_id, $file, $backup, $record, $keep_original);
+        if (is_wp_error($restored)) {
+            return $restored;
+        }
+        return self::finalize_remove_record($attachment_id, $record, $keep_original);
+    }
+
+    /**
+     * Retry deleting a kept original whose previous deletion failed.
+     *
+     * @param int   $attachment_id Attachment ID.
+     * @param array $record        Watermark record.
+     * @param bool  $keep_original Whether refreshing rather than removing.
+     * @return string|WP_Error
+     */
+    private static function retry_failed_original_delete($attachment_id, array $record, $keep_original) {
+        if ($keep_original) {
+            return new WP_Error('watermark_original_delete', __('Retry the kept original’s failed deletion before marking this picture again.', 'seoprostack'));
+        }
+        $deleted = self::delete_backup($record);
+        if (is_wp_error($deleted)) {
+            return $deleted;
+        }
+        if ($attachment_id > 0) {
+            delete_post_meta($attachment_id, self::META);
+        }
+        return 'removed';
+    }
+
+    /**
+     * Ensure attachment and backup are local, current, and verified for removal.
+     *
+     * @param int   $attachment_id Attachment ID.
+     * @param array $record        Watermark record (by reference).
+     * @param bool  $keep_original Keep recovery ownership.
+     * @return string|WP_Error Backup path.
+     */
+    private static function prepare_remove_backup($attachment_id, array &$record, $keep_original) {
         // record_current() reads the marked file, which Media in cloud
         // storage may have removed: bring it back first.
         $restored = class_exists('SEOProStack_Media_Storage') ? SEOProStack_Media_Storage::ensure_local($attachment_id) : true;
@@ -1661,19 +1863,43 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             return new WP_Error('watermark_changed', __('This picture was edited or replaced after it was marked, so the kept original is out of date.', 'seoprostack'));
         }
         if ($keep_original) {
-            $bytes  = (int) filesize($backup);
-            $digest = hash_file('sha256', $backup);
-            if (false === $digest || (isset($record['size']) && $bytes !== (int) $record['size']) || (isset($record['digest']) && $digest !== $record['digest'])) {
-                return new WP_Error('watermark_original_changed', __('The kept original does not match its recorded size and SHA-256.', 'seoprostack'));
+            $verified = self::verify_kept_original($backup, $record);
+            if (is_wp_error($verified)) {
+                return $verified;
             }
-            $record['size']   = $bytes;
-            $record['digest'] = $digest;
         }
+        return $backup;
+    }
 
-        $file = get_attached_file($attachment_id);
-        if (!$file) { // record_current() found it; never restore into an empty folder path.
-            return new WP_Error('watermark_changed', __('This picture was edited or replaced after it was marked, so the kept original is out of date.', 'seoprostack'));
+    /**
+     * Verify a kept original matches its recorded size and SHA-256 digest.
+     *
+     * @param string $backup Kept original path.
+     * @param array  $record Watermark record (by reference).
+     * @return true|WP_Error
+     */
+    private static function verify_kept_original($backup, array &$record) {
+        $bytes  = (int) filesize($backup);
+        $digest = hash_file('sha256', $backup);
+        if (false === $digest || (isset($record['size']) && $bytes !== (int) $record['size']) || (isset($record['digest']) && $digest !== $record['digest'])) {
+            return new WP_Error('watermark_original_changed', __('The kept original does not match its recorded size and SHA-256.', 'seoprostack'));
         }
+        $record['size']   = $bytes;
+        $record['digest'] = $digest;
+        return true;
+    }
+
+    /**
+     * Copy the kept original back into uploads and regenerate attachment sizes.
+     *
+     * @param int    $attachment_id Attachment ID.
+     * @param string $file          Current attached file path.
+     * @param string $backup        Kept original path.
+     * @param array  $record        Watermark record (by reference).
+     * @param bool   $keep_original Keep recovery ownership.
+     * @return true|WP_Error
+     */
+    private static function restore_original_files($attachment_id, $file, $backup, array &$record, $keep_original) {
         $meta   = wp_get_attachment_metadata($attachment_id);
         $dir    = dirname($file);
         $source = $dir . '/' . $record['source'];
@@ -1707,11 +1933,23 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if (is_array($new_meta)) {
             wp_update_attachment_metadata($attachment_id, $new_meta);
         }
+        return true;
+    }
+
+    /**
+     * Finalize watermark meta and backup deletion after restoring the original.
+     *
+     * @param int   $attachment_id Attachment ID.
+     * @param array $record        Watermark record.
+     * @param bool  $keep_original Keep recovery ownership.
+     * @return string|WP_Error
+     */
+    private static function finalize_remove_record($attachment_id, array $record, $keep_original) {
         if ($keep_original) {
             // Keep private-object identity and ownership throughout the refresh.
             // A failed/interrupted mark can safely restore this same original.
-            $current = get_attached_file($attachment_id);
-            $record['files'] = $current && is_file($current) ? array(wp_basename($current) => (int) filesize($current)) : array();
+            $current                  = get_attached_file($attachment_id);
+            $record['files']          = $current && is_file($current) ? array(wp_basename($current) => (int) filesize($current)) : array();
             $record['remark_pending'] = true;
             unset($record['signature']);
             update_post_meta($attachment_id, self::META, $record);
@@ -1800,12 +2038,9 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      * @return bool|WP_Error True needs uploading; false is outside the plan.
      */
     public static function remark_step($id, $job) {
-        $context = self::remark_context();
-        if (is_wp_error($context)) {
-            return $context;
-        }
-        if ($context['mark_signature'] !== $job['mark_signature']) {
-            return new WP_Error('watermark_mark_changed', 'The watermark changed during the job; restore its original settings before resuming.');
+        $valid = self::remark_validate_context($job);
+        if (is_wp_error($valid)) {
+            return $valid;
         }
         $record = self::record($id);
         if (!$record) {
@@ -1814,34 +2049,14 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if (self::skipped($id)) {
             return new WP_Error('watermark_never', 'Never watermark is set; the old mark was retained.');
         }
-        $backup = self::backup_path($record);
-        $post = get_post($id);
-        $stamp = (int) ($record['marked_at'] ?? $record['mtime'] ?? ($backup && is_file($backup) ? filemtime($backup) : ($post ? strtotime($post->post_date_gmt . ' UTC') : 0)));
         $current = ($record['signature'] ?? '') === $job['mark_signature'] && empty($record['remark_pending']);
-        if ($current && ($record['remark_job'] ?? '') !== $job['remark_token']) {
-            return false;
-        }
-        if (!$current && empty($record['remark_pending']) && $stamp > $job['cutoff']) {
+        if (!self::remark_in_scope($id, $record, $job, $current)) {
             return false;
         }
         if (!$current) {
-            if (empty($record['backup'])) {
-                return new WP_Error('watermark_no_original', 'No kept original; the old mark was retained.');
-            }
-            // Distinguish a completed mark awaiting its upload from pictures
-            // already current before this job, even within the same second.
-            $record['remark_job'] = $job['remark_token'];
-            update_post_meta($id, self::META, $record);
-            if (get_post_meta($id, self::META, true) !== $record) {
-                return new WP_Error('watermark_record', 'Cannot save refresh ownership; no files were changed.');
-            }
-            $result = self::add($id);
-            if (is_wp_error($result)) {
-                return $result;
-            }
-            $record = self::record($id);
-            if (!$record || !empty($record['remark_pending']) || ($record['signature'] ?? '') !== $job['mark_signature']) {
-                return new WP_Error('watermark_incomplete', 'The picture could not be fully re-marked.');
+            $applied = self::remark_apply($id, $record, $job);
+            if (is_wp_error($applied)) {
+                return $applied;
             }
         }
         if (SEOProStack_Nextgen_Images::enabled()) {
@@ -1849,6 +2064,91 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             if (is_wp_error($converted)) {
                 return $converted;
             }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a marked picture belongs to the active refresh job's scope.
+     *
+     * @param int   $id      Attachment ID.
+     * @param array $record  Watermark record.
+     * @param array $job     Frozen context.
+     * @param bool  $current Whether the mark signature is already current.
+     * @return bool
+     */
+    private static function remark_in_scope($id, array $record, array $job, $current) {
+        if ($current) {
+            return ($record['remark_job'] ?? '') === $job['remark_token'];
+        }
+        return !empty($record['remark_pending']) || self::record_timestamp($id, $record) <= $job['cutoff'];
+    }
+
+    /**
+     * Confirm the active watermark still matches the frozen refresh job context.
+     *
+     * @param array $job Frozen context.
+     * @return true|WP_Error
+     */
+    private static function remark_validate_context(array $job) {
+        $context = self::remark_context();
+        if (is_wp_error($context)) {
+            return $context;
+        }
+        if ($context['mark_signature'] !== $job['mark_signature']) {
+            return new WP_Error('watermark_mark_changed', 'The watermark changed during the job; restore its original settings before resuming.');
+        }
+        return true;
+    }
+
+    /**
+     * Resolve the best available marked/backup/post timestamp for a record.
+     *
+     * @param int   $id     Attachment ID.
+     * @param array $record Watermark record.
+     * @return int
+     */
+    private static function record_timestamp($id, array $record) {
+        if (isset($record['marked_at'])) {
+            return (int) $record['marked_at'];
+        }
+        if (isset($record['mtime'])) {
+            return (int) $record['mtime'];
+        }
+        $backup = self::backup_path($record);
+        if ($backup && is_file($backup)) {
+            return (int) filemtime($backup);
+        }
+        $post = get_post($id);
+        return $post ? (int) strtotime($post->post_date_gmt . ' UTC') : 0;
+    }
+
+    /**
+     * Re-mark one attachment under a refresh job and verify completion.
+     *
+     * @param int   $id     Attachment ID.
+     * @param array $record Watermark record.
+     * @param array $job    Frozen context.
+     * @return true|WP_Error
+     */
+    private static function remark_apply($id, array $record, array $job) {
+        if (empty($record['backup'])) {
+            return new WP_Error('watermark_no_original', 'No kept original; the old mark was retained.');
+        }
+        // Distinguish a completed mark awaiting its upload from pictures
+        // already current before this job, even within the same second.
+        $record['remark_job'] = $job['remark_token'];
+        update_post_meta($id, self::META, $record);
+        if (get_post_meta($id, self::META, true) !== $record) {
+            return new WP_Error('watermark_record', 'Cannot save refresh ownership; no files were changed.');
+        }
+        $result = self::add($id);
+        if (is_wp_error($result)) {
+            return $result;
+        }
+        $updated = self::record($id);
+        if (!$updated || !empty($updated['remark_pending']) || ($updated['signature'] ?? '') !== $job['mark_signature']) {
+            return new WP_Error('watermark_incomplete', 'The picture could not be fully re-marked.');
         }
         return true;
     }
@@ -2864,6 +3164,25 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
                 SEOProStack_Media_Storage::release($lease);
             }
         }
+        self::record_step_progress($counts, $error);
+        // Marked, left alone or failed (and listed to retry): storage may go on.
+        if ($claim['id'] > 0) {
+            delete_post_meta($claim['id'], self::QUEUED_META);
+        }
+        if ('' !== $claim['token']) {
+            self::unclaim($claim['id'], $claim['token']);
+        }
+        wp_cache_flush_runtime();
+        return 'done';
+    }
+
+    /**
+     * Merge one step's counts and first error into the batch job option.
+     *
+     * @param array  $counts Step counts.
+     * @param string $error  Step error message.
+     */
+    private static function record_step_progress(array $counts, $error) {
         self::change_job(function (array $job) use ($counts, $error) {
             foreach (self::COUNTS as $key) {
                 $job['counts'][$key] = (int) ($job['counts'][$key] ?? 0) + (int) $counts[$key];
@@ -2881,15 +3200,6 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             $job['progress'] = time();
             return $job;
         });
-        // Marked, left alone or failed (and listed to retry): storage may go on.
-        if ($claim['id'] > 0) {
-            delete_post_meta($claim['id'], self::QUEUED_META);
-        }
-        if ('' !== $claim['token']) {
-            self::unclaim($claim['id'], $claim['token']);
-        }
-        wp_cache_flush_runtime();
-        return 'done';
     }
 
     /**
@@ -2907,25 +3217,7 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         $id  = 0;
         $op  = '';
         $job = self::change_job(function (array $job) use (&$id, &$op) {
-            $id = 0;
-            if (!empty($job['ended'])) {
-                return null;
-            }
-            $op = (string) $job['op'];
-            if (is_array($job['ids'])) {
-                $id = $job['ids'] ? (int) array_shift($job['ids']) : 0;
-            } else {
-                $next = self::library_next($op, (int) $job['last'], 1);
-                $id   = $next ? $next[0] : 0;
-            }
-            if ($id) {
-                $job['last'] = $id;
-                $job['done']++;
-            } else {
-                $job['ended'] = time();
-            }
-            $job['total'] = max((int) $job['total'], (int) $job['done']);
-            return $job;
+            return self::advance_job_cursor($job, $id, $op);
         });
         // A job that kept changing under us comes back empty: take nothing.
         if (!$id || !$job || !empty($job['ended']) || (int) $job['last'] !== $id) {
@@ -2935,6 +3227,36 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         // there: taken without a claim (token ''), so the batch leaves it.
         wp_cache_delete($id, 'post_meta');
         return array('id' => $id, 'op' => $op, 'token' => self::claimed($id) ? '' : self::claim($id));
+    }
+
+    /**
+     * Pop the next attachment ID from a batch job array, or mark it ended.
+     *
+     * @param array  $job Job state.
+     * @param int    $id  Selected attachment ID (by reference).
+     * @param string $op  Job operation (by reference).
+     * @return array|null Updated job, or null if already ended.
+     */
+    private static function advance_job_cursor(array $job, &$id, &$op) {
+        $id = 0;
+        if (!empty($job['ended'])) {
+            return null;
+        }
+        $op = (string) $job['op'];
+        if (is_array($job['ids'])) {
+            $id = $job['ids'] ? (int) array_shift($job['ids']) : 0;
+        } else {
+            $next = self::library_next($op, (int) $job['last'], 1);
+            $id   = $next ? $next[0] : 0;
+        }
+        if ($id) {
+            $job['last'] = $id;
+            $job['done']++;
+        } else {
+            $job['ended'] = time();
+        }
+        $job['total'] = max((int) $job['total'], (int) $job['done']);
+        return $job;
     }
 
     /**
@@ -3078,6 +3400,26 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             echo '<p class="sps-watermark-batch__stop"><button type="submit" name="op" value="stop" class="button">' . esc_html__('Stop', 'seoprostack') . '</button></p>';
         }
         echo '<p class="sps-watermark-batch__retry"' . (!$running && !empty($job['counts']['sps_wm_failed_ids']) ? '' : ' hidden') . '><button type="submit" name="op" value="retry" class="button">' . esc_html__('Try these again', 'seoprostack') . '</button></p>';
+        self::render_batch_buttons(self::panel_batch_buttons($running), $running);
+        echo '</form>';
+        if ($running) {
+            // Progress every few seconds while the batch runs.
+            $url = add_query_arg(array('action' => 'seoprostack_watermark_progress', '_ajax_nonce' => wp_create_nonce(self::JOB_ACTION)), admin_url('admin-ajax.php'));
+            printf(
+                '<script>(function(){var u=%s,f=document.querySelector(".sps-watermark-batch");if(!f){return;}var p=f.querySelector(".sps-watermark-batch__progress"),s=f.querySelector(".sps-watermark-batch__stop"),b=f.querySelector(".sps-watermark-batch__start"),a=f.querySelector(".sps-watermark-batch__retry");function t(){fetch(u,{credentials:"same-origin"}).then(function(r){return r.json();}).then(function(r){if(!r||!r.success){return;}if(p){p.textContent=r.data.text;}if(r.data.running){setTimeout(t,5000);return;}if(s){s.hidden=true;}if(b){b.hidden=false;}if(a){a.hidden=!r.data.retry;}}).catch(function(){setTimeout(t,15000);});}setTimeout(t,5000);})();</script>',
+                wp_json_encode($url)
+            );
+        }
+        echo '</div>';
+    }
+
+    /**
+     * Build the available whole-library batch action buttons.
+     *
+     * @param bool $running Whether a batch is currently running.
+     * @return array<string,string>
+     */
+    private static function panel_batch_buttons($running) {
         // While a batch runs, the buttons it makes useful are ready for when
         // it ends, so the open panel does not need reloading.
         $buttons = array();
@@ -3092,23 +3434,24 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if ($marked) {
             $buttons['remove'] = __('Remove every watermark', 'seoprostack');
         }
-        if ($buttons) {
-            echo '<div class="sps-watermark-batch__start"' . ($running ? ' hidden' : '') . '><p>' . esc_html__('For the whole Media Library, in the background. Pictures without a kept original cannot be marked again or unmarked.', 'seoprostack') . '</p><p>';
-            foreach ($buttons as $op => $label) {
-                printf('<button type="submit" name="op" value="%1$s" class="button"%3$s>%2$s</button> ', esc_attr($op), esc_html($label), 'remove' === $op ? ' onclick="return confirm(this.dataset.confirm)" data-confirm="' . esc_attr__('Remove the watermark from every marked picture, putting the kept originals back?', 'seoprostack') . '"' : '');
-            }
-            echo '</p></div>';
+        return $buttons;
+    }
+
+    /**
+     * Render the whole-library batch start buttons container.
+     *
+     * @param array<string,string> $buttons Action => label map.
+     * @param bool                 $running Whether a batch is currently running.
+     */
+    private static function render_batch_buttons(array $buttons, $running) {
+        if (!$buttons) {
+            return;
         }
-        echo '</form>';
-        if ($running) {
-            // Progress every few seconds while the batch runs.
-            $url = add_query_arg(array('action' => 'seoprostack_watermark_progress', '_ajax_nonce' => wp_create_nonce(self::JOB_ACTION)), admin_url('admin-ajax.php'));
-            printf(
-                '<script>(function(){var u=%s,f=document.querySelector(".sps-watermark-batch");if(!f){return;}var p=f.querySelector(".sps-watermark-batch__progress"),s=f.querySelector(".sps-watermark-batch__stop"),b=f.querySelector(".sps-watermark-batch__start"),a=f.querySelector(".sps-watermark-batch__retry");function t(){fetch(u,{credentials:"same-origin"}).then(function(r){return r.json();}).then(function(r){if(!r||!r.success){return;}if(p){p.textContent=r.data.text;}if(r.data.running){setTimeout(t,5000);return;}if(s){s.hidden=true;}if(b){b.hidden=false;}if(a){a.hidden=!r.data.retry;}}).catch(function(){setTimeout(t,15000);});}setTimeout(t,5000);})();</script>',
-                wp_json_encode($url)
-            );
+        echo '<div class="sps-watermark-batch__start"' . ($running ? ' hidden' : '') . '><p>' . esc_html__('For the whole Media Library, in the background. Pictures without a kept original cannot be marked again or unmarked.', 'seoprostack') . '</p><p>';
+        foreach ($buttons as $op => $label) {
+            printf('<button type="submit" name="op" value="%1$s" class="button"%3$s>%2$s</button> ', esc_attr($op), esc_html($label), 'remove' === $op ? ' onclick="return confirm(this.dataset.confirm)" data-confirm="' . esc_attr__('Remove the watermark from every marked picture, putting the kept originals back?', 'seoprostack') . '"' : '');
         }
-        echo '</div>';
+        echo '</p></div>';
     }
 
     /**
@@ -3118,51 +3461,7 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
         if (!isset($_GET['sps_wm_added'])) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
             return;
         }
-        $get = function ($key) {
-            return isset($_GET[$key]) ? absint(wp_unslash($_GET[$key])) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
-        };
-        $parts    = array();
-        $retry    = false;
-        $removing = $get('sps_wm_removed') || $get('sps_wm_unmarked');
-        if ($get('sps_wm_added') || !$removing) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('%d picture marked.', '%d pictures marked.', $get('sps_wm_added'), 'seoprostack'), $get('sps_wm_added'));
-        }
-        if ($removing) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('Watermark removed from %d picture.', 'Watermark removed from %d pictures.', $get('sps_wm_removed'), 'seoprostack'), $get('sps_wm_removed'));
-        }
-        if ($get('sps_wm_unmarked')) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('%d had no watermark.', '%d had no watermark.', $get('sps_wm_unmarked'), 'seoprostack'), $get('sps_wm_unmarked'));
-        }
-        if ($get('sps_wm_skipped')) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('%d was left alone: too small, or not a picture that is marked.', '%d were left alone: too small, or not pictures that are marked.', $get('sps_wm_skipped'), 'seoprostack'), $get('sps_wm_skipped'));
-        }
-        if ($get('sps_wm_failed')) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('%d could not be changed.', '%d could not be changed.', $get('sps_wm_failed'), 'seoprostack'), $get('sps_wm_failed'));
-            $key   = 'seoprostack_watermark_error_' . get_current_user_id();
-            $error = get_transient($key);
-            if (is_array($error)) {
-                $parts[] = self::failed_text($error['counts']);
-                $retry   = !empty($error['counts']['sps_wm_failed_ids']) && !self::running();
-                $error   = $error['error'];
-            }
-            if ($error) {
-                $parts[] = (string) $error;
-            }
-        }
-        if ($get('sps_wm_left')) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('%d was left for lack of time, and another batch is running: select it and try again when that one is done.', '%d were left for lack of time, and another batch is running: select them and try again when that one is done.', $get('sps_wm_left'), 'seoprostack'), $get('sps_wm_left'));
-        }
-        if ($get('sps_wm_queued')) {
-            /* translators: %d: number of pictures */
-            $parts[] = sprintf(_n('%d more is changed in the background; progress is on the settings card.', '%d more are changed in the background; progress is on the settings card.', $get('sps_wm_queued'), 'seoprostack'), $get('sps_wm_queued'));
-        }
-        $type = $get('sps_wm_failed') || $get('sps_wm_left') ? 'warning' : 'success';
+        list($parts, $retry, $type) = self::notice_parts();
         printf('<div class="notice notice-%1$s is-dismissible"><p>%2$s</p>', esc_attr($type), esc_html(implode(' ', $parts)));
         if ($retry && current_user_can('manage_options') && current_user_can('upload_files')) {
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="' . esc_attr(self::JOB_ACTION) . '" />';
@@ -3170,6 +3469,73 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             echo '<p><button type="submit" name="op" value="retry_selection" class="button">' . esc_html__('Try these again', 'seoprostack') . '</button></p></form>';
         }
         echo '</div>';
+    }
+
+    /**
+     * Build the result notice message parts, retry flag and notice type.
+     *
+     * @return array{0:string[],1:bool,2:string}
+     */
+    private static function notice_parts() {
+        $counts = array();
+        foreach (self::COUNTS as $key) {
+            $counts[$key] = isset($_GET[$key]) ? absint(wp_unslash($_GET[$key])) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+        }
+        $parts    = array();
+        $removing = $counts['sps_wm_removed'] || $counts['sps_wm_unmarked'];
+        if ($counts['sps_wm_added'] || !$removing) {
+            /* translators: %d: number of pictures */
+            $parts[] = sprintf(_n('%d picture marked.', '%d pictures marked.', $counts['sps_wm_added'], 'seoprostack'), $counts['sps_wm_added']);
+        }
+        if ($removing) {
+            /* translators: %d: number of pictures */
+            $parts[] = sprintf(_n('Watermark removed from %d picture.', 'Watermark removed from %d pictures.', $counts['sps_wm_removed'], 'seoprostack'), $counts['sps_wm_removed']);
+        }
+        if ($counts['sps_wm_unmarked']) {
+            /* translators: %d: number of pictures */
+            $parts[] = sprintf(_n('%d had no watermark.', '%d had no watermark.', $counts['sps_wm_unmarked'], 'seoprostack'), $counts['sps_wm_unmarked']);
+        }
+        if ($counts['sps_wm_skipped']) {
+            /* translators: %d: number of pictures */
+            $parts[] = sprintf(_n('%d was left alone: too small, or not a picture that is marked.', '%d were left alone: too small, or not pictures that are marked.', $counts['sps_wm_skipped'], 'seoprostack'), $counts['sps_wm_skipped']);
+        }
+        $retry = self::append_notice_failures($counts['sps_wm_failed'], $parts);
+        if ($counts['sps_wm_left']) {
+            /* translators: %d: number of pictures */
+            $parts[] = sprintf(_n('%d was left for lack of time, and another batch is running: select it and try again when that one is done.', '%d were left for lack of time, and another batch is running: select them and try again when that one is done.', $counts['sps_wm_left'], 'seoprostack'), $counts['sps_wm_left']);
+        }
+        if ($counts['sps_wm_queued']) {
+            /* translators: %d: number of pictures */
+            $parts[] = sprintf(_n('%d more is changed in the background; progress is on the settings card.', '%d more are changed in the background; progress is on the settings card.', $counts['sps_wm_queued'], 'seoprostack'), $counts['sps_wm_queued']);
+        }
+        $type = $counts['sps_wm_failed'] || $counts['sps_wm_left'] ? 'warning' : 'success';
+        return array($parts, $retry, $type);
+    }
+
+    /**
+     * Append failure count and stored error details to notice parts.
+     *
+     * @param int      $failed_count Number of failed pictures.
+     * @param string[] $parts        Notice message parts (by reference).
+     * @return bool Whether a retry button should be offered.
+     */
+    private static function append_notice_failures($failed_count, array &$parts) {
+        if (!$failed_count) {
+            return false;
+        }
+        /* translators: %d: number of pictures */
+        $parts[] = sprintf(_n('%d could not be changed.', '%d could not be changed.', $failed_count, 'seoprostack'), $failed_count);
+        $error   = get_transient('seoprostack_watermark_error_' . get_current_user_id());
+        $retry   = false;
+        if (is_array($error)) {
+            $parts[] = self::failed_text($error['counts']);
+            $retry   = !empty($error['counts']['sps_wm_failed_ids']) && !self::running();
+            $error   = $error['error'];
+        }
+        if ($error) {
+            $parts[] = (string) $error;
+        }
+        return $retry;
     }
 
     /**
@@ -3268,87 +3634,185 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      * @param array $assoc Options.
      */
     public static function cli($args, $assoc) {
+        $opts = self::cli_parse_options($assoc);
+        if (!$opts) {
+            return;
+        }
+        $counts = array('added' => 0, 'removed' => 0, 'skipped' => 0, 'failed' => 0);
+        $failed = array();
+        $busy   = array(); // Waited too long for a media batch this run: tried again at the end.
+        $again  = array(); // Kept from an earlier run and failed again: tried first next run.
+
+        list($last, $retry, $scope) = self::cli_load_cursor($opts, $assoc);
+        $keep     = $opts['marked_only'] && !$opts['dry'];
+        $next     = $last;
+        $pinned   = false;
+        $deadline = $opts['minutes'] ? microtime(true) + 60 * $opts['minutes'] : 0;
+
+        // First the pictures an earlier run left waiting for a media batch.
+        $paused = self::cli_run_list($retry, $opts, $deadline, $counts, $failed, $busy, $again);
+        if (!$paused) {
+            $paused = self::cli_scan_library($opts, $scope, $keep, $deadline, $last, $next, $pinned, $counts, $failed, $busy, $again);
+        }
+        // A media batch's lease lasts minutes at most: give pictures that
+        // waited for one a second turn instead of leaving them stale.
+        if (!$paused && $busy) {
+            $waiting = $busy;
+            $busy    = array();
+            $paused  = self::cli_run_list($waiting, $opts, $deadline, $counts, $failed, $busy, $again, true);
+        }
+        self::cli_finish($opts, $scope, $keep, $next, $pinned, $paused, $counts, $failed, $busy, $again);
+    }
+
+    /**
+     * Validate WP-CLI flags and resolve mark signature.
+     *
+     * @param array $assoc CLI options.
+     * @return array|null
+     */
+    private static function cli_parse_options(array $assoc) {
         $remove      = !empty($assoc['remove']);
         $stale       = !$remove && !empty($assoc['stale']);
         $marked_only = !$remove && (!empty($assoc['marked-only']) || $stale);
         $dry         = !empty($assoc['dry-run']);
         $minutes     = isset($assoc['minutes']) ? max(1, (int) $assoc['minutes']) : 0;
-        $signature   = '';
         if ($minutes && !$marked_only) {
             WP_CLI::error('--minutes works with --marked-only or --stale, which keep their place between runs.');
-            return;
+            return null;
         }
         if (!$remove && !self::enabled()) {
             WP_CLI::error('Watermark pictures is off, or waiting for Easy Watermark to be deactivated.');
         }
-        if (!$remove) {
-            $mark = self::mark(!$dry);
-            if (is_wp_error($mark)) {
-                if ($dry && 'watermark_missing' === $mark->get_error_code()) {
-                    // A dry run changes nothing, so it cannot fetch the mark back from cloud storage.
-                    WP_CLI::error('The watermark picture’s file is in cloud storage, so a dry run cannot compare pictures with it. A real run fetches it first.');
-                    return;
-                }
-                WP_CLI::error($mark->get_error_message());
-                return;
-            }
-            $signature = self::mark_signature($mark);
-            if (is_wp_error($signature)) {
-                WP_CLI::error($signature->get_error_message());
-                return;
-            }
+        $signature = $remove ? '' : self::cli_mark_signature($dry);
+        if (null === $signature) {
+            return null;
         }
-        $counts   = array('added' => 0, 'removed' => 0, 'skipped' => 0, 'failed' => 0);
-        $failed   = array();
-        $busy     = array(); // Waited too long for a media batch this run: tried again at the end.
-        $again    = array(); // Kept from an earlier run and failed again: tried first next run.
-        $retry    = array();
-        $last     = $marked_only ? PHP_INT_MAX : 0;
-        $scope    = ($stale ? 'stale:' : 'marked:') . $signature;
-        $cursor   = get_option(self::CURSOR, array());
-        if ($marked_only && empty($assoc['from-start']) && is_array($cursor) && ($cursor['scope'] ?? '') === $scope) {
+        return array('remove' => $remove, 'stale' => $stale, 'marked_only' => $marked_only, 'dry' => $dry, 'minutes' => $minutes, 'signature' => $signature);
+    }
+
+    /**
+     * Resolve the active mark's signature for WP-CLI, reporting errors.
+     *
+     * @param bool $dry Whether running in --dry-run mode.
+     * @return string|null
+     */
+    private static function cli_mark_signature($dry) {
+        $mark = self::mark(!$dry);
+        if (is_wp_error($mark)) {
+            if ($dry && 'watermark_missing' === $mark->get_error_code()) {
+                // A dry run changes nothing, so it cannot fetch the mark back from cloud storage.
+                WP_CLI::error('The watermark picture’s file is in cloud storage, so a dry run cannot compare pictures with it. A real run fetches it first.');
+                return null;
+            }
+            WP_CLI::error($mark->get_error_message());
+            return null;
+        }
+        $signature = self::mark_signature($mark);
+        if (is_wp_error($signature)) {
+            WP_CLI::error($signature->get_error_message());
+            return null;
+        }
+        return $signature;
+    }
+
+    /**
+     * Load the saved --marked-only/--stale cursor when applicable.
+     *
+     * @param array $opts  Parsed CLI options.
+     * @param array $assoc Raw CLI options.
+     * @return array{0:int,1:int[],2:string}
+     */
+    private static function cli_load_cursor(array $opts, array $assoc) {
+        $last   = $opts['marked_only'] ? PHP_INT_MAX : 0;
+        $retry  = array();
+        $scope  = ($opts['stale'] ? 'stale:' : 'marked:') . $opts['signature'];
+        $cursor = get_option(self::CURSOR, array());
+        if ($opts['marked_only'] && empty($assoc['from-start']) && is_array($cursor) && ($cursor['scope'] ?? '') === $scope) {
             $last  = max(0, (int) ($cursor['before'] ?? PHP_INT_MAX));
             $retry = array_slice(array_map('intval', (array) ($cursor['retry'] ?? array())), 0, self::FAILED_LIMIT);
         }
-        $keep     = $marked_only && !$dry;
-        $next     = $last;
-        $pinned   = false;
-        $paused   = false;
-        $deadline = $minutes ? microtime(true) + 60 * $minutes : 0;
-        $opts     = array('remove' => $remove, 'stale' => $stale, 'marked_only' => $marked_only, 'dry' => $dry, 'signature' => $signature);
-        // First the pictures an earlier run left waiting for a media batch.
-        foreach ($retry as $i => $id) {
+        return array($last, $retry, $scope);
+    }
+
+    /**
+     * Process an explicit list of attachment IDs within the time deadline.
+     *
+     * @param int[] $ids         Attachment IDs to process.
+     * @param array $opts        Parsed CLI options.
+     * @param float $deadline    Microtime deadline (0 for none).
+     * @param array $counts      Totals (by reference).
+     * @param array $failed      Failed IDs (by reference).
+     * @param array $busy        Busy IDs (by reference).
+     * @param array $again       IDs to retry next run (by reference).
+     * @param bool  $keep_on_end Append remaining IDs to $busy instead of $again on timeout.
+     * @return bool True if paused at the deadline.
+     */
+    private static function cli_run_list(array $ids, array $opts, $deadline, array &$counts, array &$failed, array &$busy, array &$again, $keep_on_end = false) {
+        foreach ($ids as $i => $id) {
             if ($deadline && microtime(true) >= $deadline) {
-                $again  = array_merge($again, array_slice($retry, $i));
-                $paused = true;
-                break;
+                if ($keep_on_end) {
+                    $busy = array_merge($busy, array_slice($ids, $i));
+                } else {
+                    $again = array_merge($again, array_slice($ids, $i));
+                }
+                return true;
             }
             if ('failed' === self::cli_picture($id, $opts, $counts, $failed, $busy)) {
                 $again[] = $id;
             }
         }
+        return false;
+    }
+
+    /**
+     * Fetch the next batch of attachment IDs for the CLI scan.
+     *
+     * @param bool $marked_only Descending marked-attachment cursor mode.
+     * @param int  $last        Cursor attachment ID.
+     * @return array
+     */
+    private static function cli_next_ids($marked_only, $last) {
         global $wpdb;
-        while (!$paused) {
-            if ($marked_only) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- indexed descending ID cursor, never an offset or meta-value sort.
-                $ids = $wpdb->get_col($wpdb->prepare(
-                    "SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type = 'attachment' AND p.ID < %d AND EXISTS (SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key = %s) ORDER BY p.ID DESC LIMIT 100",
-                    $last,
-                    self::META
-                ));
-            } else {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- paged by ID, so pictures that change are not skipped or repeated.
-                $ids = $wpdb->get_col($wpdb->prepare(
-                    "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_mime_type LIKE %s AND ID > %d ORDER BY ID LIMIT 100",
-                    $wpdb->esc_like('image/') . '%',
-                    $last
-                ));
-            }
+        if ($marked_only) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- indexed descending ID cursor, never an offset or meta-value sort.
+            return $wpdb->get_col($wpdb->prepare(
+                "SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type = 'attachment' AND p.ID < %d AND EXISTS (SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key = %s) ORDER BY p.ID DESC LIMIT 100",
+                $last,
+                self::META
+            ));
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- paged by ID, so pictures that change are not skipped or repeated.
+        return $wpdb->get_col($wpdb->prepare(
+            "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_mime_type LIKE %s AND ID > %d ORDER BY ID LIMIT 100",
+            $wpdb->esc_like('image/') . '%',
+            $last
+        ));
+    }
+
+    /**
+     * Scan through the Media Library in batches until complete or paused.
+     *
+     * @param array  $opts     Parsed CLI options.
+     * @param string $scope    Cursor scope.
+     * @param bool   $keep     Whether to persist cursor progress.
+     * @param float  $deadline Microtime deadline (0 for none).
+     * @param int    $last     Last scanned ID (by reference).
+     * @param int    $next     Next cursor ID (by reference).
+     * @param bool   $pinned   Whether cursor is pinned on a failure (by reference).
+     * @param array  $counts   Totals (by reference).
+     * @param array  $failed   Failed IDs (by reference).
+     * @param array  $busy     Busy IDs (by reference).
+     * @param array  $again    IDs to retry next run (by reference).
+     * @return bool True if paused at the deadline.
+     */
+    private static function cli_scan_library(array $opts, $scope, $keep, $deadline, &$last, &$next, &$pinned, array &$counts, array &$failed, array &$busy, array &$again) {
+        while (true) {
+            $ids = self::cli_next_ids($opts['marked_only'], $last);
             if (!$ids) {
                 if (!$pinned) {
                     $next = 0; // Scan done: only kept pictures are left.
                 }
-                break;
+                return false;
             }
             foreach ($ids as $id) {
                 $last = (int) $id;
@@ -3361,8 +3825,7 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
                 // Stop between pictures, never during one, so no lease or
                 // half-marked picture is left behind.
                 if ($deadline && microtime(true) >= $deadline) {
-                    $paused = true;
-                    break 2;
+                    return true;
                 }
                 if ('failed' === self::cli_picture($last, $opts, $counts, $failed, $busy)) {
                     $pinned = true;
@@ -3370,28 +3833,28 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             }
             wp_cache_flush_runtime();
         }
-        // A media batch's lease lasts minutes at most: give pictures that
-        // waited for one a second turn instead of leaving them stale.
-        $waiting = $paused ? array() : $busy;
-        if ($waiting) {
-            $busy = array();
-            foreach ($waiting as $i => $id) {
-                if ($deadline && microtime(true) >= $deadline) {
-                    $busy   = array_merge($busy, array_slice($waiting, $i));
-                    $paused = true;
-                    break;
-                }
-                if ('failed' === self::cli_picture($id, $opts, $counts, $failed, $busy)) {
-                    $again[] = $id;
-                }
-            }
-        }
+    }
 
-        if ($dry) {
+    /**
+     * Save final CLI cursor state and print summary output.
+     *
+     * @param array  $opts   Parsed CLI options.
+     * @param string $scope  Cursor scope.
+     * @param bool   $keep   Whether to persist cursor progress.
+     * @param int    $next   Next cursor ID.
+     * @param bool   $pinned Whether cursor is pinned on a failure.
+     * @param bool   $paused Whether stopped at the time budget.
+     * @param array  $counts Totals.
+     * @param array  $failed Failed IDs.
+     * @param array  $busy   Busy IDs.
+     * @param array  $again  IDs to retry next run.
+     */
+    private static function cli_finish(array $opts, $scope, $keep, $next, $pinned, $paused, array $counts, array $failed, array $busy, array $again) {
+        if ($opts['dry']) {
             if ($paused) {
                 WP_CLI::log('Paused at the time budget.');
             }
-            WP_CLI::success(sprintf($remove ? '%d pictures would be unmarked.' : '%d pictures would be marked.', $remove ? $counts['removed'] : $counts['added']));
+            WP_CLI::success(sprintf($opts['remove'] ? '%d pictures would be unmarked.' : '%d pictures would be marked.', $opts['remove'] ? $counts['removed'] : $counts['added']));
             return;
         }
         $kept = array_values(array_unique(array_merge($again, $busy)));
@@ -3449,29 +3912,11 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
      */
     private static function cli_picture($id, array $opts, array &$counts, array &$failed, array &$busy) {
         $id = (int) $id;
-        if ($opts['marked_only']) {
-            $record = self::record($id);
-            if (!$record) {
-                return 'done';
-            }
-            if ('' === $record['backup']) {
-                $counts['skipped']++;
-                return 'done';
-            }
-            if ($opts['stale'] && ($record['signature'] ?? '') === $opts['signature']) {
-                return 'done';
-            }
-        }
-        if ($opts['remove'] ? !self::record($id) : (bool) self::unmarkable($id, false)) {
+        if (!self::cli_should_process($id, $opts, $counts)) {
             return 'done';
         }
         if ($opts['dry']) {
-            $meta = wp_get_attachment_metadata($id);
-            if (!$opts['remove'] && is_array($meta) && isset($meta['width'], $meta['height']) && min((int) $meta['width'], (int) $meta['height']) < (int) SEOProStack_Settings::get('watermark_images_min')) {
-                return 'done';
-            }
-            WP_CLI::log(sprintf('%d %s', $id, get_attached_file($id)));
-            $counts[$opts['remove'] ? 'removed' : 'added']++;
+            self::cli_dry_run_picture($id, $opts, $counts);
             return 'done';
         }
         $status = $opts['remove'] ? self::remove($id) : self::add($id);
@@ -3495,6 +3940,47 @@ class SEOProStack_Watermark_Images extends SEOProStack_Feature {
             $failed[] = $id;
         }
         return 'failed';
+    }
+
+    /**
+     * Decide whether a picture qualifies for this CLI run.
+     *
+     * @param int   $id     Attachment ID.
+     * @param array $opts   Parsed CLI options.
+     * @param array $counts Totals (by reference).
+     * @return bool
+     */
+    private static function cli_should_process($id, array $opts, array &$counts) {
+        if ($opts['marked_only']) {
+            $record = self::record($id);
+            if (!$record) {
+                return false;
+            }
+            if ('' === $record['backup']) {
+                $counts['skipped']++;
+                return false;
+            }
+            if ($opts['stale'] && ($record['signature'] ?? '') === $opts['signature']) {
+                return false;
+            }
+        }
+        return $opts['remove'] ? (bool) self::record($id) : !(bool) self::unmarkable($id, false);
+    }
+
+    /**
+     * Log and count one candidate picture in --dry-run mode.
+     *
+     * @param int   $id     Attachment ID.
+     * @param array $opts   Parsed CLI options.
+     * @param array $counts Totals (by reference).
+     */
+    private static function cli_dry_run_picture($id, array $opts, array &$counts) {
+        $meta = wp_get_attachment_metadata($id);
+        if (!$opts['remove'] && is_array($meta) && isset($meta['width'], $meta['height']) && min((int) $meta['width'], (int) $meta['height']) < (int) SEOProStack_Settings::get('watermark_images_min')) {
+            return;
+        }
+        WP_CLI::log(sprintf('%d %s', $id, get_attached_file($id)));
+        $counts[$opts['remove'] ? 'removed' : 'added']++;
     }
 
     /* --------------------------------------------------------------------- */

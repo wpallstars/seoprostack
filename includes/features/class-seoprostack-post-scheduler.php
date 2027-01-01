@@ -165,34 +165,18 @@ class SEOProStack_Post_Scheduler extends SEOProStack_Feature {
         if (!in_array($data['post_type'], (array) SEOProStack_Settings::get('post_scheduler_post_types'), true)) {
             return false;
         }
-
-        // Only saves made by a person in the editor: the block editor uses
-        // cookie-authenticated REST (which always sends X-WP-Nonce); the classic
-        // editor posts to wp-admin. Imports, WP-CLI, cron, XML-RPC and
-        // application-password API clients are left alone.
-        $rest        = defined('REST_REQUEST') && REST_REQUEST && !empty($_SERVER['HTTP_X_WP_NONCE']);
-        $interactive = $rest || (is_admin() && !wp_doing_ajax());
-        if (!$interactive || (defined('WP_CLI') && WP_CLI) || wp_doing_cron()) {
+        if (!self::is_interactive_save()) {
             return false;
         }
 
         // Updates to posts that are already published or scheduled are left alone.
         $post_id = isset($postarr['ID']) ? (int) $postarr['ID'] : 0;
-        if ($post_id) {
-            $old_status = get_post_status($post_id);
-            if (in_array($old_status, array('publish', 'future', 'private'), true)) {
-                return false;
-            }
+        if ($post_id && in_array(get_post_status($post_id), array('publish', 'future', 'private'), true)) {
+            return false;
         }
 
-        // "Immediately": no date, or a date within a few minutes of now. A date
-        // chosen in the past (back-dating) publishes as normal.
-        $gmt = isset($data['post_date_gmt']) ? $data['post_date_gmt'] : '';
-        if ($gmt && '0000-00-00 00:00:00' !== $gmt) {
-            $timestamp = strtotime($gmt . ' UTC');
-            if ($timestamp && abs(time() - $timestamp) > self::NOW_TOLERANCE) {
-                return false;
-            }
+        if (!self::is_immediate_date($data)) {
+            return false;
         }
 
         /**
@@ -203,6 +187,36 @@ class SEOProStack_Post_Scheduler extends SEOProStack_Feature {
          * @param array $postarr Raw post data.
          */
         return (bool) apply_filters('seoprostack_post_scheduler_applies', true, $data, $postarr);
+    }
+
+    /**
+     * Only saves made by a person in the editor: the block editor uses
+     * cookie-authenticated REST (which always sends X-WP-Nonce); the classic
+     * editor posts to wp-admin. Imports, WP-CLI, cron, XML-RPC and
+     * application-password API clients are left alone.
+     *
+     * @return bool
+     */
+    private static function is_interactive_save() {
+        $rest        = defined('REST_REQUEST') && REST_REQUEST && !empty($_SERVER['HTTP_X_WP_NONCE']);
+        $interactive = $rest || (is_admin() && !wp_doing_ajax());
+        return $interactive && !(defined('WP_CLI') && WP_CLI) && !wp_doing_cron();
+    }
+
+    /**
+     * "Immediately": no date, or a date within a few minutes of now. A date
+     * chosen in the past (back-dating) publishes as normal.
+     *
+     * @param array $data Post data.
+     * @return bool
+     */
+    private static function is_immediate_date(array $data) {
+        $gmt = isset($data['post_date_gmt']) ? $data['post_date_gmt'] : '';
+        if (!$gmt || '0000-00-00 00:00:00' === $gmt) {
+            return true;
+        }
+        $timestamp = strtotime($gmt . ' UTC');
+        return !$timestamp || abs(time() - $timestamp) <= self::NOW_TOLERANCE;
     }
 
     /**

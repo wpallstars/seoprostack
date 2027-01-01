@@ -384,7 +384,7 @@ class SEOProStack_Rank_Math_Defaults extends SEOProStack_Feature {
             || '' !== (string) get_post_meta($post_id, 'rank_math_focus_keyword', true)) {
             return;
         }
-        $keyword = trim(wp_strip_all_tags($post->post_title));
+        $keyword = trim(wp_strip_all_tags($post->post_title), " \n\r\t\v\x00");
         $keyword = function_exists('mb_strtolower') ? mb_strtolower($keyword, 'UTF-8') : strtolower($keyword);
         if ('' !== $keyword) {
             update_post_meta($post_id, 'rank_math_focus_keyword', wp_slash($keyword));

@@ -305,7 +305,7 @@ class SEOProStack_Avatar_Privacy extends SEOProStack_Feature {
                 $user = get_user_by('id', (int) $id_or_email->user_id);
             }
             if (!$user) {
-                $key = '' !== trim((string) $id_or_email->comment_author_email)
+                $key = '' !== trim((string) $id_or_email->comment_author_email, " \n\r\t\v\x00")
                     ? (string) $id_or_email->comment_author_email
                     : 'name:' . (string) $id_or_email->comment_author;
             }
@@ -316,7 +316,7 @@ class SEOProStack_Avatar_Privacy extends SEOProStack_Feature {
         if ($user instanceof WP_User && $user->exists()) {
             return array((int) $user->ID, (string) $user->user_email);
         }
-        $key = strtolower(trim($key));
+        $key = strtolower(trim($key, " \n\r\t\v\x00"));
         return array(0, 'name:' === $key ? '' : $key);
     }
 
@@ -813,7 +813,7 @@ class SEOProStack_Avatar_Privacy extends SEOProStack_Feature {
      */
     public static function email_changed($user_id, $old = null) {
         $user = get_userdata((int) $user_id);
-        if (!$user || $user->ID < 1 || !$old instanceof WP_User || strtolower(trim($old->user_email)) === strtolower(trim($user->user_email))) {
+        if (!$user || $user->ID < 1 || !$old instanceof WP_User || strtolower(trim($old->user_email, " \n\r\t\v\x00")) === strtolower(trim($user->user_email, " \n\r\t\v\x00"))) {
             return;
         }
         delete_user_meta($user->ID, self::GRAVATAR_META);
@@ -899,7 +899,7 @@ class SEOProStack_Avatar_Privacy extends SEOProStack_Feature {
      */
     private static function copy_gravatar($user_id) {
         $user = get_userdata($user_id);
-        if (!$user || '' === trim((string) $user->user_email)) {
+        if (!$user || '' === trim((string) $user->user_email, " \n\r\t\v\x00")) {
             update_user_meta($user_id, self::GRAVATAR_META, 0);
             return;
         }
@@ -953,7 +953,7 @@ class SEOProStack_Avatar_Privacy extends SEOProStack_Feature {
         if (!in_array($rating, array('g', 'pg', 'r', 'x'), true)) {
             $rating = 'g';
         }
-        return 'https://secure.gravatar.com/avatar/' . hash('sha256', strtolower(trim($email))) . '?s=' . max(self::SIZES) . '&d=404&r=' . $rating;
+        return 'https://secure.gravatar.com/avatar/' . hash('sha256', strtolower(trim($email, " \n\r\t\v\x00"))) . '?s=' . max(self::SIZES) . '&d=404&r=' . $rating;
     }
 
     /* ------------------------------------------------------------------

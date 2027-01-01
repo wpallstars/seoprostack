@@ -395,6 +395,29 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
             return $new_id;
         }
 
+        self::copy_parts($post, $new_id, $copy);
+
+        update_post_meta($new_id, self::ORIGINAL_META, $post->ID);
+
+        /**
+         * Fires after a post is duplicated.
+         *
+         * @param int     $new_id New post ID.
+         * @param WP_Post $post   Original.
+         */
+        do_action('seoprostack_post_duplicated', $new_id, $post);
+
+        return $new_id;
+    }
+
+    /**
+     * Copy selected extra parts (taxonomies, format, meta, thumbnail, template).
+     *
+     * @param WP_Post $post   Original post.
+     * @param int     $new_id New post ID.
+     * @param array   $copy   Flipped list of part keys to copy.
+     */
+    private static function copy_parts(WP_Post $post, $new_id, array $copy) {
         if (isset($copy['taxonomies'])) {
             self::copy_terms($post, $new_id);
         }
@@ -416,18 +439,6 @@ class SEOProStack_Duplicate_Posts extends SEOProStack_Feature {
                 update_post_meta($new_id, '_wp_page_template', $template);
             }
         }
-
-        update_post_meta($new_id, self::ORIGINAL_META, $post->ID);
-
-        /**
-         * Fires after a post is duplicated.
-         *
-         * @param int     $new_id New post ID.
-         * @param WP_Post $post   Original.
-         */
-        do_action('seoprostack_post_duplicated', $new_id, $post);
-
-        return $new_id;
     }
 
     /**

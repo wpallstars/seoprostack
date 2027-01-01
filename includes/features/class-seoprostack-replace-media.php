@@ -350,32 +350,15 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
         $old_urls   = self::file_urls($attachment_id, $old_file, $old_meta, $old_backup);
 
         if ('keep' === $name) {
-            $old_ext = strtolower(pathinfo($old_file, PATHINFO_EXTENSION));
-            $new_ext = strtolower(pathinfo(isset($upload['name']) ? (string) $upload['name'] : '', PATHINFO_EXTENSION));
-            if (!self::same_type($old_file, isset($upload['name']) ? (string) $upload['name'] : '')) {
-                return new WP_Error('replace_type', sprintf(
-                    /* translators: 1: file extension, like JPG, 2: file extension */
-                    __('To keep the file name, the new file must be a %1$s file, not %2$s. Choose “Use the new file’s name” instead.', 'seoprostack'),
-                    strtoupper($old_ext),
-                    $new_ext ? strtoupper($new_ext) : __('this type', 'seoprostack')
-                ));
+            $type_error = self::validate_keep_name($old_file, $upload);
+            if ($type_error) {
+                return $type_error;
             }
         }
 
-        // Upload into the old file's folder, through every normal check.
-        $dir    = dirname($old_file);
-        $folder = function ($upload_dir) use ($dir, $uploads) {
-            $subdir               = substr(wp_normalize_path($dir), strlen(wp_normalize_path($uploads['basedir'])));
-            $upload_dir['path']   = $dir;
-            $upload_dir['url']    = $uploads['baseurl'] . $subdir;
-            $upload_dir['subdir'] = $subdir;
-            return $upload_dir;
-        };
-        add_filter('upload_dir', $folder, 99);
-        $new = wp_handle_upload($upload, array('test_form' => false));
-        remove_filter('upload_dir', $folder, 99);
-        if (!empty($new['error']) || empty($new['file'])) {
-            return new WP_Error('replace_upload', !empty($new['error']) ? $new['error'] : __('The file could not be uploaded.', 'seoprostack'));
+        $new = self::upload_to_folder(dirname($old_file), $uploads, $upload);
+        if (is_wp_error($new)) {
+            return $new;
         }
         $new_file = $new['file'];
 
@@ -391,15 +374,105 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
             delete_post_meta($attachment_id, '_wp_attachment_backup_sizes');
         }
         // (Resize large uploads may have saved a BMP as JPEG: keep that name.)
-        if ('keep' === $name && $new_file !== $old_file && self::same_type($old_file, $new_file)) {
-            clearstatcache();
-            if (!is_file($old_file) && @rename($new_file, $old_file)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- same folder.
-                $new_file = $old_file;
-            }
-        }
+        $new_file = self::maybe_restore_name($name, $old_file, $new_file);
 
+        list($new_file, $new_meta) = self::update_attachment_record($attachment_id, $new_file, $new['type'], $date_now);
+
+        $posts = self::update_links($old_urls, self::file_urls($attachment_id, $new_file, $new_meta, array()));
+        delete_transient('dirsize_cache');
+
+        /**
+         * After an attachment's file is replaced. Use it to purge caches.
+         *
+         * @param int    $attachment_id Attachment ID.
+         * @param string $old_file      Old file path (now deleted, unless the name was kept).
+         * @param string $new_file      New file path.
+         * @param int[]  $posts         IDs of posts whose links were updated.
+         */
+        do_action('seoprostack_media_replaced', $attachment_id, $old_file, $new_file, $posts);
+
+        return count($posts);
+    }
+
+    /**
+     * Validate that a replacement file matches the old file's extension when
+     * keeping the original file name.
+     *
+     * @param string $old_file Old file path.
+     * @param array  $upload   Entry from $_FILES.
+     * @return WP_Error|null
+     */
+    private static function validate_keep_name($old_file, array $upload) {
+        $upload_name = isset($upload['name']) ? (string) $upload['name'] : '';
+        if (self::same_type($old_file, $upload_name)) {
+            return null;
+        }
+        $old_ext = strtolower(pathinfo($old_file, PATHINFO_EXTENSION));
+        $new_ext = strtolower(pathinfo($upload_name, PATHINFO_EXTENSION));
+        return new WP_Error('replace_type', sprintf(
+            /* translators: 1: file extension, like JPG, 2: file extension */
+            __('To keep the file name, the new file must be a %1$s file, not %2$s. Choose “Use the new file’s name” instead.', 'seoprostack'),
+            strtoupper($old_ext),
+            $new_ext ? strtoupper($new_ext) : __('this type', 'seoprostack')
+        ));
+    }
+
+    /**
+     * Upload a replacement file into the existing attachment's folder.
+     *
+     * @param string $dir     Target directory.
+     * @param array  $uploads Upload directory info from wp_get_upload_dir().
+     * @param array  $upload  Entry from $_FILES.
+     * @return array{file:string,type:string}|WP_Error
+     */
+    private static function upload_to_folder($dir, array $uploads, array $upload) {
+        $folder = function ($upload_dir) use ($dir, $uploads) {
+            $subdir               = substr(wp_normalize_path($dir), strlen(wp_normalize_path($uploads['basedir'])));
+            $upload_dir['path']   = $dir;
+            $upload_dir['url']    = $uploads['baseurl'] . $subdir;
+            $upload_dir['subdir'] = $subdir;
+            return $upload_dir;
+        };
+        add_filter('upload_dir', $folder, 99);
+        $new = wp_handle_upload($upload, array('test_form' => false));
+        remove_filter('upload_dir', $folder, 99);
+        if (!empty($new['error']) || empty($new['file'])) {
+            return new WP_Error('replace_upload', !empty($new['error']) ? $new['error'] : __('The file could not be uploaded.', 'seoprostack'));
+        }
+        return $new;
+    }
+
+    /**
+     * Rename the uploaded file back to the old file name when keeping the name.
+     *
+     * @param string $name     keep or new.
+     * @param string $old_file Old file path.
+     * @param string $new_file New file path.
+     * @return string
+     */
+    private static function maybe_restore_name($name, $old_file, $new_file) {
+        if ('keep' !== $name || $new_file === $old_file || !self::same_type($old_file, $new_file)) {
+            return $new_file;
+        }
+        clearstatcache();
+        if (!is_file($old_file) && @rename($new_file, $old_file)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- same folder.
+            return $old_file;
+        }
+        return $new_file;
+    }
+
+    /**
+     * Update the attachment post row and regenerate its metadata.
+     *
+     * @param int    $attachment_id Attachment ID.
+     * @param string $new_file      New file path.
+     * @param string $mime_type     MIME type.
+     * @param bool   $date_now      Whether to update post_date.
+     * @return array{0:string,1:array}
+     */
+    private static function update_attachment_record($attachment_id, $new_file, $mime_type, $date_now) {
         update_attached_file($attachment_id, $new_file);
-        $fields = array('post_mime_type' => $new['type'], 'post_modified' => current_time('mysql'), 'post_modified_gmt' => current_time('mysql', true));
+        $fields = array('post_mime_type' => $mime_type, 'post_modified' => current_time('mysql'), 'post_modified_gmt' => current_time('mysql', true));
         if ($date_now) {
             $fields['post_date']     = $fields['post_modified'];
             $fields['post_date_gmt'] = $fields['post_modified_gmt'];
@@ -417,23 +490,7 @@ class SEOProStack_Replace_Media extends SEOProStack_Feature {
             wp_update_attachment_metadata($attachment_id, $new_meta);
         }
         $attached = get_attached_file($attachment_id, true);
-        $new_file = $attached ? $attached : $new_file;
-        $new_meta = is_array($new_meta) ? $new_meta : array();
-
-        $posts = self::update_links($old_urls, self::file_urls($attachment_id, $new_file, $new_meta, array()));
-        delete_transient('dirsize_cache');
-
-        /**
-         * After an attachment's file is replaced. Use it to purge caches.
-         *
-         * @param int    $attachment_id Attachment ID.
-         * @param string $old_file      Old file path (now deleted, unless the name was kept).
-         * @param string $new_file      New file path.
-         * @param int[]  $posts         IDs of posts whose links were updated.
-         */
-        do_action('seoprostack_media_replaced', $attachment_id, $old_file, $new_file, $posts);
-
-        return count($posts);
+        return array($attached ? $attached : $new_file, is_array($new_meta) ? $new_meta : array());
     }
 
     /**

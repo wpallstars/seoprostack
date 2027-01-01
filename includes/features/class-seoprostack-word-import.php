@@ -439,23 +439,10 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
      * @return array{html:string,inline:string,list:array|null,ordered:bool,caption:bool}
      */
     private function paragraph(DOMElement $p) {
-        $ppr   = $this->child($p, 'pPr');
-        $style = $ppr && ($s = $this->child($ppr, 'pStyle')) ? $this->attr($s, 'val') : '';
-        $num   = $ppr ? $this->num_pr($ppr) : null;
-        if (!$num && '' !== $style) {
-            $num = $this->style_value($style, 'num');
-        }
-        if ($num && ('0' === $num['id'] || !isset($this->numbering[$num['id']]))) {
-            $num = null;
-        }
-        $level = '' !== $style ? (int) $this->style_value($style, 'level') : 0;
-        if (!$level && $ppr && ($o = $this->child($ppr, 'outlineLvl'))) {
-            $outline = (int) $this->attr($o, 'val') + 1;
-            $level   = $outline <= 6 ? $outline : 0;
-        }
+        list($style, $num, $level) = $this->paragraph_meta($p);
 
         $parts  = $this->inline($p);
-        $inline = trim(implode('', array_filter($parts, 'is_string')));
+        $inline = trim(implode('', array_filter($parts, 'is_string')), " \n\r\t\v\x00");
         $inline = preg_replace('#(?:^(?:<br>\s*)+)|(?:(?:<br>\s*)+$)#', '', $inline) ?? $inline;
 
         if ($num) {
@@ -471,13 +458,7 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
             );
         }
 
-        if ($level) {
-            $tag = 'h' . $level;
-        } elseif ('' !== $style && $this->style_value($style, 'quote')) {
-            $tag = 'blockquote';
-        } else {
-            $tag = 'p';
-        }
+        $tag = $this->paragraph_tag($style, $level);
 
         // Pictures become blocks of their own, between the text around them.
         $html = '';
@@ -501,6 +482,44 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
     }
 
     /**
+     * Extract style name, numbering info and heading level from a paragraph.
+     *
+     * @param DOMElement $p w:p.
+     * @return array{0:string,1:array|null,2:int}
+     */
+    private function paragraph_meta(DOMElement $p) {
+        $ppr   = $this->child($p, 'pPr');
+        $style = $ppr && ($s = $this->child($ppr, 'pStyle')) ? $this->attr($s, 'val') : '';
+        $num   = $ppr ? $this->num_pr($ppr) : null;
+        if (!$num && '' !== $style) {
+            $num = $this->style_value($style, 'num');
+        }
+        if ($num && ('0' === $num['id'] || !isset($this->numbering[$num['id']]))) {
+            $num = null;
+        }
+        $level = '' !== $style ? (int) $this->style_value($style, 'level') : 0;
+        if (!$level && $ppr && ($o = $this->child($ppr, 'outlineLvl'))) {
+            $outline = (int) $this->attr($o, 'val') + 1;
+            $level   = $outline <= 6 ? $outline : 0;
+        }
+        return array($style, $num, $level);
+    }
+
+    /**
+     * Determine the HTML block tag for a non-list paragraph.
+     *
+     * @param string $style Style ID.
+     * @param int    $level Heading level (0 for none).
+     * @return string
+     */
+    private function paragraph_tag($style, $level) {
+        if ($level) {
+            return 'h' . $level;
+        }
+        return '' !== $style && $this->style_value($style, 'quote') ? 'blockquote' : 'p';
+    }
+
+    /**
      * Wrap text in a tag, or nothing when it is empty.
      *
      * @param string $tag  Tag.
@@ -508,9 +527,9 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
      * @return string
      */
     private function wrap($tag, $text) {
-        $text = trim($text);
-        $text = trim(preg_replace('#(?:^(?:<br>\s*)+)|(?:(?:<br>\s*)+$)#', '', $text) ?? $text);
-        if ('' === trim(wp_strip_all_tags($text))) {
+        $text = trim($text, " \n\r\t\v\x00");
+        $text = trim(preg_replace('#(?:^(?:<br>\s*)+)|(?:(?:<br>\s*)+$)#', '', $text) ?? $text, " \n\r\t\v\x00");
+        if ('' === trim(wp_strip_all_tags($text), " \n\r\t\v\x00")) {
             return '';
         }
         return 'blockquote' === $tag ? '<blockquote><p>' . $text . '</p></blockquote>' : '<' . $tag . '>' . $text . '</' . $tag . '>';
@@ -563,27 +582,7 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
      * @return array<int,array> Text pieces {text, format, href} and pictures {image}.
      */
     private function run(DOMElement $r, $href) {
-        $format = array();
-        $rpr    = $this->child($r, 'rPr');
-        if ($rpr) {
-            foreach (array('b' => 'strong', 'i' => 'em', 'strike' => 's', 'dstrike' => 's') as $prop => $tag) {
-                $el = $this->child($rpr, $prop);
-                if ($el && !in_array(strtolower($this->attr($el, 'val')), array('0', 'false', 'off'), true)) {
-                    $format[$tag] = true;
-                }
-            }
-            $u = $this->child($rpr, 'u');
-            if ($u && !in_array(strtolower($this->attr($u, 'val')), array('none', '0', 'false'), true) && '' === $href) {
-                $format['u'] = true;
-            }
-            $va = $this->child($rpr, 'vertAlign');
-            if ($va && 'superscript' === $this->attr($va, 'val')) {
-                $format['sup'] = true;
-            } elseif ($va && 'subscript' === $this->attr($va, 'val')) {
-                $format['sub'] = true;
-            }
-        }
-
+        $format = $this->run_format($r, $href);
         $pieces = array();
         $text   = '';
         foreach ($r->childNodes as $node) {
@@ -624,6 +623,38 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
             $pieces[] = array('text' => $text, 'format' => $format, 'href' => $href);
         }
         return $pieces;
+    }
+
+    /**
+     * Extract inline formatting flags from a run's rPr element.
+     *
+     * @param DOMElement $r    w:r.
+     * @param string     $href Link around it.
+     * @return array<string,bool>
+     */
+    private function run_format(DOMElement $r, $href) {
+        $format = array();
+        $rpr    = $this->child($r, 'rPr');
+        if (!$rpr) {
+            return $format;
+        }
+        foreach (array('b' => 'strong', 'i' => 'em', 'strike' => 's', 'dstrike' => 's') as $prop => $tag) {
+            $el = $this->child($rpr, $prop);
+            if ($el && !in_array(strtolower($this->attr($el, 'val')), array('0', 'false', 'off'), true)) {
+                $format[$tag] = true;
+            }
+        }
+        $u = $this->child($rpr, 'u');
+        if ($u && !in_array(strtolower($this->attr($u, 'val')), array('none', '0', 'false'), true) && '' === $href) {
+            $format['u'] = true;
+        }
+        $va = $this->child($rpr, 'vertAlign');
+        if ($va && 'superscript' === $this->attr($va, 'val')) {
+            $format['sup'] = true;
+        } elseif ($va && 'subscript' === $this->attr($va, 'val')) {
+            $format['sub'] = true;
+        }
+        return $format;
     }
 
     /**
@@ -728,29 +759,11 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
             }
             $trpr      = $this->child($tr, 'trPr');
             $is_header = '' === $body && $trpr && $this->child($trpr, 'tblHeader');
-            $cells     = '';
-            foreach ($tr->childNodes as $tc) {
-                if (!$tc instanceof DOMElement || 'tc' !== $tc->localName) {
-                    continue;
-                }
-                $tcpr = $this->child($tc, 'tcPr');
-                $span = $tcpr && ($g = $this->child($tcpr, 'gridSpan')) ? max(1, (int) $this->attr($g, 'val')) : 1;
-                $text = array();
-                foreach ($this->block_nodes($tc) as $node) {
-                    if ('p' === $node->localName) {
-                        $para = $this->paragraph($node);
-                        if ('' !== $para['inline']) {
-                            $text[] = $para['inline'];
-                        }
-                    }
-                }
-                $tag    = $is_header ? 'th' : 'td';
-                $cells .= '<' . $tag . ($span > 1 ? ' colspan="' . $span . '"' : '') . '>' . implode('<br>', $text) . '</' . $tag . '>';
-            }
+            $row_html  = '<tr>' . $this->table_row_cells($tr, (bool) $is_header) . '</tr>';
             if ($is_header) {
-                $head .= '<tr>' . $cells . '</tr>';
+                $head .= $row_html;
             } else {
-                $body .= '<tr>' . $cells . '</tr>';
+                $body .= $row_html;
             }
         }
         if ('' === $head && '' === $body) {
@@ -758,6 +771,46 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
         }
         // A bare <table>: the editor turns <figure><table> into Custom HTML.
         return '<table>' . ('' !== $head ? '<thead>' . $head . '</thead>' : '') . '<tbody>' . $body . '</tbody></table>';
+    }
+
+    /**
+     * Convert all cells in a table row to <th>/<td> HTML.
+     *
+     * @param DOMElement $tr        w:tr.
+     * @param bool       $is_header Whether this is a header row.
+     * @return string
+     */
+    private function table_row_cells(DOMElement $tr, $is_header) {
+        $cells = '';
+        $tag   = $is_header ? 'th' : 'td';
+        foreach ($tr->childNodes as $tc) {
+            if (!$tc instanceof DOMElement || 'tc' !== $tc->localName) {
+                continue;
+            }
+            $tcpr   = $this->child($tc, 'tcPr');
+            $span   = $tcpr && ($g = $this->child($tcpr, 'gridSpan')) ? max(1, (int) $this->attr($g, 'val')) : 1;
+            $cells .= '<' . $tag . ($span > 1 ? ' colspan="' . $span . '"' : '') . '>' . implode('<br>', $this->table_cell_text($tc)) . '</' . $tag . '>';
+        }
+        return $cells;
+    }
+
+    /**
+     * Extract non-empty inline paragraph strings from a table cell.
+     *
+     * @param DOMElement $tc w:tc.
+     * @return string[]
+     */
+    private function table_cell_text(DOMElement $tc) {
+        $text = array();
+        foreach ($this->block_nodes($tc) as $node) {
+            if ('p' === $node->localName) {
+                $para = $this->paragraph($node);
+                if ('' !== $para['inline']) {
+                    $text[] = $para['inline'];
+                }
+            }
+        }
+        return $text;
     }
 
     /**
@@ -775,7 +828,7 @@ class SEOProStack_Word_Import extends SEOProStack_Feature {
                 $rid = '' !== $rid ? $rid : $this->attr($el, 'id');
             }
             if ('' === $alt && 'docPr' === $el->localName) {
-                $alt = trim($el->getAttribute('descr'));
+                $alt = trim($el->getAttribute('descr'), " \n\r\t\v\x00");
             }
         }
         if ('' === $rid || !isset($this->rels[$rid]) || $this->rels[$rid]['external']) {

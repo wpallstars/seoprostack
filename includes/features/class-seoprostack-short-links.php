@@ -315,7 +315,7 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
      * @return string
      */
     public static function clean_slug($slug) {
-        $slug = trim(rawurldecode((string) $slug));
+        $slug = trim(rawurldecode((string) $slug), " \n\r\t\v\x00");
         $home = trailingslashit(home_url());
         if (0 === stripos($slug, $home)) {
             $slug = substr($slug, strlen($home));
@@ -493,8 +493,27 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
             return $parse;
         }
 
+        list($count, $first) = self::prepare_click_tracking($link, $method);
+        self::send_redirect_headers($link);
+        // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- short links go to addresses their editors chose, usually on other sites.
+        if (!wp_redirect($url, in_array((string) $link['status'], self::STATUSES, true) ? (int) $link['status'] : 302, 'SEO Pro Stack')) {
+            return $parse;
+        }
+        if ($count) {
+            self::finish_click_count($link['id'], $first);
+        }
+        exit;
+    }
+
+    /**
+     * Decide whether to count this click and set the uniqueness cookie.
+     *
+     * @param array  $link   Map entry for the short link.
+     * @param string $method Request HTTP method.
+     * @return array{0:bool,1:bool}
+     */
+    private static function prepare_click_tracking(array $link, $method) {
         $count = false;
-        $first = false;
         if ($link['track'] && 'GET' === $method && !self::is_bot()) {
             /**
              * Filter whether this click is counted.
@@ -504,14 +523,23 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
              */
             $count = (bool) apply_filters('seoprostack_short_link_count_click', true, $link['id']);
         }
-        if ($count) {
-            $cookie = 'sps_link_' . $link['id'];
-            $first  = empty($_COOKIE[$cookie]);
-            if ($first && !headers_sent()) {
-                setcookie($cookie, '1', time() + YEAR_IN_SECONDS, COOKIEPATH ? COOKIEPATH : '/', COOKIE_DOMAIN, is_ssl(), true);
-            }
+        if (!$count) {
+            return array(false, false);
         }
+        $cookie = 'sps_link_' . $link['id'];
+        $first  = empty($_COOKIE[$cookie]);
+        if ($first && !headers_sent()) {
+            setcookie($cookie, '1', time() + YEAR_IN_SECONDS, COOKIEPATH ? COOKIEPATH : '/', COOKIE_DOMAIN, is_ssl(), true);
+        }
+        return array(true, $first);
+    }
 
+    /**
+     * Send no-cache and X-Robots-Tag headers for a short link redirect.
+     *
+     * @param array $link Map entry for the short link.
+     */
+    private static function send_redirect_headers(array $link) {
         nocache_headers();
         $robots = array();
         if ($link['nofollow']) {
@@ -524,20 +552,22 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
         if ($robots && !headers_sent()) {
             header('X-Robots-Tag: ' . implode(', ', $robots), true);
         }
-        // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- short links go to addresses their editors chose, usually on other sites.
-        if (!wp_redirect($url, in_array((string) $link['status'], self::STATUSES, true) ? (int) $link['status'] : 302, 'SEO Pro Stack')) {
-            return $parse;
+    }
+
+    /**
+     * Flush the redirect response to the client, then record the click.
+     *
+     * @param int  $link_id Short link post ID.
+     * @param bool $first   Whether this is a unique click.
+     */
+    private static function finish_click_count($link_id, $first) {
+        // Count after the visitor has the redirect.
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        } elseif (function_exists('litespeed_finish_request')) {
+            litespeed_finish_request();
         }
-        if ($count) {
-            // Count after the visitor has the redirect.
-            if (function_exists('fastcgi_finish_request')) {
-                fastcgi_finish_request();
-            } elseif (function_exists('litespeed_finish_request')) {
-                litespeed_finish_request();
-            }
-            self::count_click($link['id'], $first);
-        }
-        exit;
+        self::count_click($link_id, $first);
     }
 
     /**
@@ -772,7 +802,7 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
             return '';
         }
         $share = __('Use this short link in your email signature and when you ask happy customers for a review.', 'seoprostack');
-        $same  = untrailingslashit(strtolower(trim($url))) === $presets[$preset]['url'];
+        $same  = untrailingslashit(strtolower(trim($url, " \n\r\t\v\x00"))) === $presets[$preset]['url'];
         return $same ? $presets[$preset]['advice'] . ' ' . $share : $share;
     }
 
@@ -923,30 +953,66 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
         if (!current_user_can('edit_post', $post_id)) {
             return;
         }
-        $data   = (array) wp_unslash($_POST['sps_link']); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- each field is sanitised below.
-        $old    = self::link($post_id);
-        $notice = '';
-
-        $slug = self::clean_slug(isset($data['slug']) ? (string) $data['slug'] : '');
-        if ('' === $slug) {
-            $slug   = '' !== $old['slug'] ? $old['slug'] : self::new_slug();
-            $notice = 'empty';
-        } elseif (self::reserved($slug)) {
-            $notice = 'reserved';
-            $slug   = '' !== $old['slug'] ? $old['slug'] : self::new_slug();
-        } elseif (self::slug_owner($slug, $post_id)) {
-            $notice = 'taken';
-            $base   = $slug;
-            for ($i = 2; self::slug_owner($slug, $post_id); $i++) {
-                $slug = $base . '-' . $i;
-            }
-        }
-        $url = isset($data['url']) ? esc_url_raw(trim((string) $data['url'])) : '';
+        $data                 = (array) wp_unslash($_POST['sps_link']); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- each field is sanitised below.
+        $old                  = self::link($post_id);
+        list($slug, $notice)  = self::resolve_saved_slug($post_id, $data, $old);
+        $url                  = isset($data['url']) ? esc_url_raw(trim((string) $data['url'], " \n\r\t\v\x00")) : '';
         if ('' === $url && '' === $notice) {
             $notice = 'nourl';
         }
-        $status = isset($data['status']) && in_array((string) $data['status'], self::STATUSES, true) ? (string) $data['status'] : '302';
+        self::save_link_meta($post_id, $data, $slug, $url);
 
+        if ('' === trim($post->post_title, " \n\r\t\v\x00")) {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- wp_update_post() here would save the link again.
+            $wpdb->update($wpdb->posts, array('post_title' => $slug), array('ID' => $post_id));
+            clean_post_cache($post_id);
+        }
+        if ('' === $notice && 'publish' === $post->post_status && self::page_at($slug)) {
+            $notice = 'page';
+        }
+        if ('' !== $notice) {
+            self::$notice = $notice;
+        }
+        self::refresh_map();
+    }
+
+    /**
+     * Validate and deduplicate a submitted short link slug.
+     *
+     * @param int   $post_id Post ID.
+     * @param array $data    Submitted form data.
+     * @param array $old     Previous link data.
+     * @return array{0:string,1:string}
+     */
+    private static function resolve_saved_slug($post_id, array $data, array $old) {
+        $slug = self::clean_slug(isset($data['slug']) ? (string) $data['slug'] : '');
+        if ('' === $slug) {
+            return array('' !== $old['slug'] ? $old['slug'] : self::new_slug(), 'empty');
+        }
+        if (self::reserved($slug)) {
+            return array('' !== $old['slug'] ? $old['slug'] : self::new_slug(), 'reserved');
+        }
+        if (self::slug_owner($slug, $post_id)) {
+            $base = $slug;
+            for ($i = 2; self::slug_owner($slug, $post_id); $i++) {
+                $slug = $base . '-' . $i;
+            }
+            return array($slug, 'taken');
+        }
+        return array($slug, '');
+    }
+
+    /**
+     * Persist sanitized short link post meta fields.
+     *
+     * @param int    $post_id Post ID.
+     * @param array  $data    Submitted form data.
+     * @param string $slug    Resolved slug.
+     * @param string $url     Sanitized target URL.
+     */
+    private static function save_link_meta($post_id, array $data, $slug, $url) {
+        $status = isset($data['status']) && in_array((string) $data['status'], self::STATUSES, true) ? (string) $data['status'] : '302';
         update_post_meta($post_id, self::META . 'slug', $slug);
         update_post_meta($post_id, self::META . 'url', $url);
         update_post_meta($post_id, self::META . 'status', $status);
@@ -964,20 +1030,6 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
         // Sorting by clicks needs the key on every link.
         add_post_meta($post_id, self::META . 'clicks', 0, true);
         add_post_meta($post_id, self::META . 'uniques', 0, true);
-
-        if ('' === trim($post->post_title)) {
-            global $wpdb;
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- wp_update_post() here would save the link again.
-            $wpdb->update($wpdb->posts, array('post_title' => $slug), array('ID' => $post_id));
-            clean_post_cache($post_id);
-        }
-        if ('' === $notice && 'publish' === $post->post_status && self::page_at($slug)) {
-            $notice = 'page';
-        }
-        if ('' !== $notice) {
-            self::$notice = $notice;
-        }
-        self::refresh_map();
     }
 
     /**
@@ -1366,16 +1418,71 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
      * @return array{added:int,skipped:int,left:int,clashes:string[]}
      */
     public static function import_pretty_links($budget = 0, $start = null) {
-        global $wpdb;
         $counts = array('added' => 0, 'skipped' => 0, 'left' => 0, 'clashes' => array());
         $rows   = self::pretty_links_rows(true);
         if (!$rows) {
             return $counts;
         }
-        list($ids, $slugs) = self::imported();
+        list($ids, $slugs)   = self::imported();
+        list($terms, $dates) = self::pretty_links_cpt_data($rows);
 
-        // Categories and dates are on Pretty Links' own post type, whose IDs
-        // the links keep in link_cpt_id.
+        $start = null === $start ? microtime(true) : (float) $start;
+        wp_defer_term_counting(true);
+        foreach ($rows as $id => $row) {
+            if (isset($ids[$id])) {
+                continue;
+            }
+            if ($budget && microtime(true) - $start > $budget) {
+                $counts['left']++;
+                continue;
+            }
+            self::import_pretty_link_row($id, $row, $dates, $terms, $slugs, $counts);
+        }
+        wp_defer_term_counting(false);
+        if ($counts['added']) {
+            self::build_map();
+        }
+        return $counts;
+    }
+
+    /**
+     * Import one Pretty Links row if its slug is valid and unused.
+     *
+     * @param int|string                                            $id     Pretty Link row ID.
+     * @param array                                                 $row    Pretty Link row.
+     * @param array<int,stdClass>                                   $dates  CPT post dates keyed by link_cpt_id.
+     * @param array<int,string[]>                                   $terms  Category names keyed by link_cpt_id.
+     * @param array<string,bool>                                    $slugs  Existing slugs map (by reference).
+     * @param array{added:int,skipped:int,left:int,clashes:string[]} $counts Running totals (by reference).
+     */
+    private static function import_pretty_link_row($id, array $row, array $dates, array $terms, array &$slugs, array &$counts) {
+        $slug = self::clean_slug((string) $row['slug']);
+        if ('' === $slug || isset($slugs[self::key($slug)]) || self::reserved($slug)) {
+            $counts['skipped']++;
+            $counts['clashes'][] = '' === $slug ? (string) $row['slug'] : $slug;
+            return;
+        }
+        $post_id = wp_insert_post(wp_slash(self::build_pretty_link_post($id, $row, $slug, $dates)), true);
+        if (is_wp_error($post_id) || !$post_id) {
+            $counts['skipped']++;
+            return;
+        }
+        $cpt_id = isset($row['link_cpt_id']) ? (int) $row['link_cpt_id'] : 0;
+        if ($cpt_id && !empty($terms[$cpt_id])) {
+            wp_set_object_terms($post_id, array_values(array_unique($terms[$cpt_id])), self::TAX);
+        }
+        $slugs[self::key($slug)] = true;
+        $counts['added']++;
+    }
+
+    /**
+     * Load categories and dates from Pretty Links' own post type in batches.
+     *
+     * @param array $rows Pretty Links rows.
+     * @return array{0:array<int,string[]>,1:array<int,stdClass>}
+     */
+    private static function pretty_links_cpt_data(array $rows) {
+        global $wpdb;
         $cpt = array();
         foreach ($rows as $row) {
             if (!empty($row['link_cpt_id'])) {
@@ -1395,71 +1502,64 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
                 $dates[(int) $post->ID] = $post;
             }
         }
+        return array($terms, $dates);
+    }
 
-        $start = null === $start ? microtime(true) : (float) $start;
-        wp_defer_term_counting(true);
-        foreach ($rows as $id => $row) {
-            if (isset($ids[$id])) {
-                continue;
-            }
-            $slug = self::clean_slug((string) $row['slug']);
-            if ('' === $slug || isset($slugs[self::key($slug)]) || self::reserved($slug)) {
-                $counts['skipped']++;
-                $counts['clashes'][] = '' === $slug ? (string) $row['slug'] : $slug;
-                continue;
-            }
-            if ($budget && microtime(true) - $start > $budget) {
-                $counts['left']++;
-                continue;
-            }
-            $url    = esc_url_raw(trim((string) $row['url']));
-            $status = isset($row['redirect_type']) && in_array((string) $row['redirect_type'], self::STATUSES, true) ? (string) $row['redirect_type'] : '302';
-            $on     = '' !== $url && (!isset($row['link_status']) || 'disabled' !== $row['link_status']);
-            $post   = array(
-                'post_type'   => self::TYPE,
-                'post_status' => $on ? 'publish' : 'draft',
-                'post_title'  => '' !== trim((string) $row['name']) ? sanitize_text_field((string) $row['name']) : $slug,
-                'post_author' => get_current_user_id(),
-                'meta_input'  => array(
-                    self::META . 'slug'      => $slug,
-                    self::META . 'url'       => $url,
-                    self::META . 'status'    => $status,
-                    self::META . 'nofollow'  => empty($row['nofollow']) ? 0 : 1,
-                    self::META . 'sponsored' => empty($row['sponsored']) ? 0 : 1,
-                    self::META . 'track'     => isset($row['track_me']) && empty($row['track_me']) ? 0 : 1,
-                    self::META . 'clicks'    => isset($row['clicks']) ? max(0, (int) $row['clicks']) : 0,
-                    self::META . 'uniques'   => isset($row['uniques']) ? max(0, (int) $row['uniques']) : 0,
-                    self::META . 'prli'      => $id,
-                ),
-            );
-            $note = isset($row['description']) ? sanitize_textarea_field((string) $row['description']) : '';
-            if ('' !== $note) {
-                $post['meta_input'][self::META . 'note'] = $note;
-            }
-            $cpt_id = isset($row['link_cpt_id']) ? (int) $row['link_cpt_id'] : 0;
-            if ($cpt_id && isset($dates[$cpt_id]) && '0000-00-00 00:00:00' !== $dates[$cpt_id]->post_date_gmt) {
-                $post['post_date']     = $dates[$cpt_id]->post_date;
-                $post['post_date_gmt'] = $dates[$cpt_id]->post_date_gmt;
-            } elseif (!empty($row['created_at']) && '0000-00-00 00:00:00' !== $row['created_at']) {
-                $post['post_date_gmt'] = (string) $row['created_at'];
-                $post['post_date']     = get_date_from_gmt((string) $row['created_at']);
-            }
-            $post_id = wp_insert_post(wp_slash($post), true);
-            if (is_wp_error($post_id) || !$post_id) {
-                $counts['skipped']++;
-                continue;
-            }
-            if ($cpt_id && !empty($terms[$cpt_id])) {
-                wp_set_object_terms($post_id, array_values(array_unique($terms[$cpt_id])), self::TAX);
-            }
-            $slugs[self::key($slug)] = true;
-            $counts['added']++;
+    /**
+     * Build a wp_insert_post() payload for one Pretty Links row.
+     *
+     * @param int|string          $id    Pretty Link row ID.
+     * @param array               $row   Pretty Link row.
+     * @param string              $slug  Cleaned slug.
+     * @param array<int,stdClass> $dates CPT post dates keyed by link_cpt_id.
+     * @return array
+     */
+    private static function build_pretty_link_post($id, array $row, $slug, array $dates) {
+        $url    = esc_url_raw(trim((string) $row['url'], " \n\r\t\v\x00"));
+        $status = isset($row['redirect_type']) && in_array((string) $row['redirect_type'], self::STATUSES, true) ? (string) $row['redirect_type'] : '302';
+        $on     = '' !== $url && (!isset($row['link_status']) || 'disabled' !== $row['link_status']);
+        $post   = array(
+            'post_type'   => self::TYPE,
+            'post_status' => $on ? 'publish' : 'draft',
+            'post_title'  => '' !== trim((string) $row['name'], " \n\r\t\v\x00") ? sanitize_text_field((string) $row['name']) : $slug,
+            'post_author' => get_current_user_id(),
+            'meta_input'  => array(
+                self::META . 'slug'      => $slug,
+                self::META . 'url'       => $url,
+                self::META . 'status'    => $status,
+                self::META . 'nofollow'  => empty($row['nofollow']) ? 0 : 1,
+                self::META . 'sponsored' => empty($row['sponsored']) ? 0 : 1,
+                self::META . 'track'     => isset($row['track_me']) && empty($row['track_me']) ? 0 : 1,
+                self::META . 'clicks'    => isset($row['clicks']) ? max(0, (int) $row['clicks']) : 0,
+                self::META . 'uniques'   => isset($row['uniques']) ? max(0, (int) $row['uniques']) : 0,
+                self::META . 'prli'      => $id,
+            ),
+        );
+        $note = isset($row['description']) ? sanitize_textarea_field((string) $row['description']) : '';
+        if ('' !== $note) {
+            $post['meta_input'][self::META . 'note'] = $note;
         }
-        wp_defer_term_counting(false);
-        if ($counts['added']) {
-            self::build_map();
+        return self::apply_pretty_link_dates($post, $row, $dates);
+    }
+
+    /**
+     * Attach original post_date/post_date_gmt to a Pretty Links import payload.
+     *
+     * @param array               $post  Post array.
+     * @param array               $row   Pretty Link row.
+     * @param array<int,stdClass> $dates CPT post dates keyed by link_cpt_id.
+     * @return array
+     */
+    private static function apply_pretty_link_dates(array $post, array $row, array $dates) {
+        $cpt_id = isset($row['link_cpt_id']) ? (int) $row['link_cpt_id'] : 0;
+        if ($cpt_id && isset($dates[$cpt_id]) && '0000-00-00 00:00:00' !== $dates[$cpt_id]->post_date_gmt) {
+            $post['post_date']     = $dates[$cpt_id]->post_date;
+            $post['post_date_gmt'] = $dates[$cpt_id]->post_date_gmt;
+        } elseif (!empty($row['created_at']) && '0000-00-00 00:00:00' !== $row['created_at']) {
+            $post['post_date_gmt'] = (string) $row['created_at'];
+            $post['post_date']     = get_date_from_gmt((string) $row['created_at']);
         }
-        return $counts;
+        return $post;
     }
 
     /* --------------------------------------------------------------------- */
@@ -1560,7 +1660,7 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
      * @return string
      */
     private static function lasso_target($url) {
-        $url = trim($url);
+        $url = trim($url, " \n\r\t\v\x00");
         if ('' === $url) {
             return '';
         }
@@ -1614,39 +1714,7 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
                 $counts['left']++;
                 continue;
             }
-            $meta = isset($row['meta']) ? $row['meta'] : array();
-            $get  = function ($key) use ($meta) {
-                return isset($meta[$key]) ? $meta[$key] : null;
-            };
-            $url  = self::lasso_target((string) $get('_surl_redirect'));
-            // Lasso Lite only redirects published links.
-            $on   = '' !== $url && 'publish' === $row['post_status'];
-            $post = array(
-                'post_type'   => self::TYPE,
-                'post_status' => $on ? 'publish' : 'draft',
-                'post_title'  => '' !== trim((string) $row['post_title']) ? sanitize_text_field((string) $row['post_title']) : $slug,
-                'post_author' => get_current_user_id(),
-                'meta_input'  => array(
-                    self::META . 'slug'      => $slug,
-                    self::META . 'url'       => $url,
-                    self::META . 'status'    => '301',
-                    // Lasso Lite treats a missing nofollow as on.
-                    self::META . 'nofollow'  => self::lasso_bool($get('_enable_nofollow'), true) ? 1 : 0,
-                    self::META . 'sponsored' => self::lasso_bool($get('_enable_sponsored'), false) ? 1 : 0,
-                    self::META . 'track'     => 1,
-                    self::META . 'clicks'    => max(0, (int) $get('_surl_count')),
-                    self::META . 'uniques'   => 0,
-                    self::META . 'surl'      => $id,
-                ),
-            );
-            // Drafts have no GMT date; WordPress works it out from the local one.
-            if ('0000-00-00 00:00:00' !== (string) $row['post_date']) {
-                $post['post_date'] = (string) $row['post_date'];
-            }
-            if ('0000-00-00 00:00:00' !== (string) $row['post_date_gmt']) {
-                $post['post_date_gmt'] = (string) $row['post_date_gmt'];
-            }
-            $post_id = wp_insert_post(wp_slash($post), true);
+            $post_id = wp_insert_post(wp_slash(self::build_lasso_post($id, $row, $slug)), true);
             if (is_wp_error($post_id) || !$post_id) {
                 $counts['skipped']++;
                 continue;
@@ -1662,6 +1730,50 @@ class SEOProStack_Short_Links extends SEOProStack_Feature {
             self::build_map();
         }
         return $counts;
+    }
+
+    /**
+     * Build a wp_insert_post() payload for one Lasso Lite row.
+     *
+     * @param int|string $id   Lasso Lite post ID.
+     * @param array      $row  Lasso Lite row.
+     * @param string     $slug Cleaned slug.
+     * @return array
+     */
+    private static function build_lasso_post($id, array $row, $slug) {
+        $meta = isset($row['meta']) ? $row['meta'] : array();
+        $get  = function ($key) use ($meta) {
+            return isset($meta[$key]) ? $meta[$key] : null;
+        };
+        $url  = self::lasso_target((string) $get('_surl_redirect'));
+        // Lasso Lite only redirects published links.
+        $on   = '' !== $url && 'publish' === $row['post_status'];
+        $post = array(
+            'post_type'   => self::TYPE,
+            'post_status' => $on ? 'publish' : 'draft',
+            'post_title'  => '' !== trim((string) $row['post_title'], " \n\r\t\v\x00") ? sanitize_text_field((string) $row['post_title']) : $slug,
+            'post_author' => get_current_user_id(),
+            'meta_input'  => array(
+                self::META . 'slug'      => $slug,
+                self::META . 'url'       => $url,
+                self::META . 'status'    => '301',
+                // Lasso Lite treats a missing nofollow as on.
+                self::META . 'nofollow'  => self::lasso_bool($get('_enable_nofollow'), true) ? 1 : 0,
+                self::META . 'sponsored' => self::lasso_bool($get('_enable_sponsored'), false) ? 1 : 0,
+                self::META . 'track'     => 1,
+                self::META . 'clicks'    => max(0, (int) $get('_surl_count')),
+                self::META . 'uniques'   => 0,
+                self::META . 'surl'      => $id,
+            ),
+        );
+        // Drafts have no GMT date; WordPress works it out from the local one.
+        if ('0000-00-00 00:00:00' !== (string) $row['post_date']) {
+            $post['post_date'] = (string) $row['post_date'];
+        }
+        if ('0000-00-00 00:00:00' !== (string) $row['post_date_gmt']) {
+            $post['post_date_gmt'] = (string) $row['post_date_gmt'];
+        }
+        return $post;
     }
 
     /**
